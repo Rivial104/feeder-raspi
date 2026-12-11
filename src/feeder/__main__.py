@@ -19,6 +19,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--sim", action="store_true", help="use the STM simulator and a fake camera"
     )
+    parser.add_argument(
+        "--repl", action="store_true", help="also read console commands from stdin (development)"
+    )
     parser.add_argument("--log-level", default="INFO")
     return parser.parse_args(argv)
 
@@ -38,7 +41,12 @@ def main(argv: list[str] | None = None) -> int:
     except SettingsError as exc:
         print(f"feeder: {exc}", file=sys.stderr)
         return 2
-    asyncio.run(_run(Application(settings)))
+    app = Application(settings)
+    if args.repl:
+        from feeder.console.repl import ReplService
+
+        app.add_service(ReplService(app.console, on_eof=app.request_stop))
+    asyncio.run(_run(app))
     return 0
 
 

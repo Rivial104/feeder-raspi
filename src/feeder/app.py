@@ -5,9 +5,15 @@ from __future__ import annotations
 import asyncio
 import logging
 
+from feeder.console.console import Console
 from feeder.core.eventlog import EventLog
 from feeder.core.events import EventBus
 from feeder.core.lifecycle import Service
+from feeder.domain.clock import SystemClock
+from feeder.domain.config_store import ConfigStore
+from feeder.domain.reconciler import Reconciler
+from feeder.domain.service import FeederService
+from feeder.domain.state import FeederState
 from feeder.link.stm_link import StmLink
 from feeder.link.transport import Transport
 from feeder.settings import Settings
@@ -23,23 +29,35 @@ class Application:
         self.bus = EventBus()
         self.event_log = EventLog(self.bus)
         self.link: StmLink | None = None
+        self.service: FeederService | None = None
+        self.console: Console | None = None
         self._log_handler: logging.Handler | None = None
         self._services: list[Service] = services if services is not None else self._build()
         self._started: list[Service] = []
         self._stop_requested = asyncio.Event()
 
     def _build(self) -> list[Service]:
-        # Order matters: start() goes top to bottom, stop() bottom to top.
-        # Domain, camera and web are added in later stages.
-        s = self.settings.serial
-        self.link = StmLink(
+        # start() goes top to bottom, stop() bottom to top: subscribers start before the
+        # link produces the first STATUS. Camera and web are added in later stages.
+        settings = self.settings
+        s = settings.serial
+        link = StmLink(
             self._build_transport(),
             self.bus,
             reply_timeout=s.reply_timeout_ms / 1000,
             max_attempts=s.max_attempts,
             heartbeat_interval=s.heartbeat_interval_s,
         )
-        return [self.link]
+        # In simulation the dev machine clock is trusted without checking NTP.
+        clock = SystemClock(require_sync=not settings.simulate)
+        store = ConfigStore(settings.storage.data_dir / "config.json", self.bus)
+        store.load()
+        reconciler = Reconciler(link, store, clock, self.bus)
+        state = FeederState(self.bus, link, store, reconciler, clock, self.event_log)
+        self.link = link
+        self.service = FeederService(link, store, reconciler, state, clock, self.event_log)
+        self.console = Console(self.service)
+        return [reconciler, state, link]
 
     def _build_transport(self) -> Transport:
         if self.settings.simulate:
@@ -50,6 +68,10 @@ class Application:
         from feeder.link.serial_transport import SerialTransport
 
         return SerialTransport(self.settings.serial.port, self.settings.serial.baudrate)
+
+    def add_service(self, service: Service) -> None:
+        """Append a service (started last, stopped first). Only before run()."""
+        self._services.append(service)
 
     async def start(self) -> None:
         self.bus.bind(asyncio.get_running_loop())

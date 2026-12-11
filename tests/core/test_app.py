@@ -1,11 +1,12 @@
 import asyncio
+import dataclasses
 import logging
 
 import pytest
 
 from feeder.app import Application
 from feeder.core.lifecycle import Service
-from feeder.settings import Settings
+from feeder.settings import Settings, StorageSettings
 
 
 class Recorder(Service):
@@ -47,20 +48,22 @@ async def test_failed_start_stops_already_started():
     assert journal == ["start a", "stop a"]
 
 
-async def test_sim_mode_link_comes_up(caplog):
+async def test_sim_mode_link_comes_up(caplog, tmp_path):
     caplog.set_level(logging.INFO, logger="feeder")  # done by setup_logging in production
     from feeder.link.stm_link import LinkState
-    from feeder.protocol.messages import Spin
 
-    app = Application(Settings.load(simulate=True))
+    settings = Settings.load(simulate=True)
+    settings = dataclasses.replace(settings, storage=StorageSettings(data_dir=tmp_path))
+    app = Application(settings)
     await app.start()
     try:
-        for _ in range(30):  # first STATUS within ~1 s
-            if app.link.state is LinkState.CONNECTED:
+        for _ in range(40):  # first STATUS after ~1 s, then the reconciler syncs the STM
+            if app.service.state()["sync"]["in_sync"]:
                 break
             await asyncio.sleep(0.1)
         assert app.link.state is LinkState.CONNECTED
-        result = await app.link.send(Spin())
+        assert app.service.state()["sync"]["in_sync"], app.service.state()["sync"]
+        result = await app.service.spin(actor="test")
         assert result.ok
         assert any("SPIN" in e.message for e in app.event_log.recent())
     finally:

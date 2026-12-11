@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import signal
 
 from feeder.sim.pty_runner import PtySimulator
 from feeder.sim.stm_simulator import StmSimulator
@@ -14,8 +15,12 @@ async def _run(time_scale: float) -> None:
     runner = PtySimulator(StmSimulator(time_scale=time_scale))
     path = await runner.start()
     print(f"STM simulator on {path}", flush=True)
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, stop.set)
     try:
-        await asyncio.Event().wait()
+        await stop.wait()
     finally:
         await runner.stop()
 

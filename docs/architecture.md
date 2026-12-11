@@ -594,33 +594,33 @@ sequenceDiagram
 
 ## 7. Interfejs użytkownika
 
-Kamera zajmuje środek i większość ekranu. Panel statusu jest po prawej, terminal na dole.
+Kamera zajmuje środek i większość ekranu. Panel statusu jest po prawej, terminal na dole. Wszystkie teksty w aplikacji (UI, terminal, logi) są po angielsku.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│ Karmnik   ● STM: połączony   Zegar STM 14:23:05 / Raspi 14:23:05   NTP ✓     │
+│ Feeder   ● STM: connected   STM clock 14:23:05 / Pi 14:23:05   NTP ✓         │
 ├───────────────────────────────────────────────────────┬──────────────────────┤
-│                                                       │ STAN                 │
-│                                                       │  ● CZEKA NA KARMIENIE│
+│                                                       │ STATE                │
+│                                                       │ ● WAITING            │
 │                                                       │                      │
-│                                                       │ HARMONOGRAM          │
-│                                                       │  08:00  13:00  18:00 │
-│                 PODGLĄD Z KAMERY                      │  następne za 3h 37m  │
-│                 (MJPEG, 16:9)                         │                      │
-│                                                       │ PORCJA  1.5 obr.     │
+│                                                       │ SCHEDULE             │
+│                                                       │ 08:00  13:00  18:00  │
+│                  CAMERA PREVIEW                       │ next in 3h 37m       │
+│                  (MJPEG, 16:9)                        │                      │
+│                                                       │ PORTION  1.5 rev     │
 │                                                       │                      │
-│                                                       │ CZUJNIKI [mm]        │
-│                                                       │  1 ▇▇▇▇▇▁▁   142     │
-│                                                       │  2 ▇▇▇▁▁▁▁    87     │
-│  [📷 zdjęcie] [⛶ pełny ekran]           15 fps · 360p │  ...                 │
-│                                                       │ [ NAKARM ] [ STOP ]  │
+│                                                       │ SENSORS [mm]         │
+│                                                       │ 1 ▇▇▇▇▇▁▁   142      │
+│                                                       │ 2 ▇▇▇▁▁▁▁    87      │
+│  [📷 snapshot] [⛶ fullscreen]          15 fps · 360p   │ ...                  │
+│                                                       │ [ FEED ]  [ STOP ]   │
 ├───────────────────────────────────────────────────────┴──────────────────────┤
-│ TERMINAL                                                         [ ▾ zwiń ]  │
+│ TERMINAL                                                         [ ▾ hide ]  │
 │ feeder> status                                                               │
 │ state=WAITING  time=14:23:05  rev=1.50  feed=08:00 13:00 18:00  sync=OK      │
 │ feeder> cmd spin                                                             │
-│ ✓ ACK (seq 142, 1 próba)                                                     │
-│ ! 14:23:07 reconciler: TIME_SYNC wstrzymany (okno ochronne 13:00)            │
+│ ✓ SPIN: ACK (seq 142, 1 send)                                                │
+│ ! 14:23:07 reconciler: TIME_SYNC deferred (guard window 13:00)               │
 │ feeder> _                                                                    │
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -631,7 +631,7 @@ Kamera zajmuje środek i większość ekranu. Panel statusu jest po prawej, term
 - Później: nakładka `<canvas>` nad obrazem z ramkami wykrytych ptaków i nazwą gatunku oraz zakładka ze statystykami.
 - Status: aktualizowany z WebSocketu; stan łącza kolorem (zielony / żółty / czerwony); wyraźny baner, gdy STM nie zgadza się z konfiguracją, NTP nie jest zsynchronizowany albo `logic_state = NO_HB`.
 - Terminal: historia (↑/↓, zapisywana w `localStorage`), uzupełnianie Tab z listy komend z `hello`, kolorowanie poziomów, w terminalu widać też zdarzenia `warn`/`error`.
-- Przyciski NAKARM / STOP wywołują to samo co `cmd spin` / `cmd stop`; NAKARM prosi o potwierdzenie.
+- Przyciski FEED / STOP wywołują to samo co `cmd spin` / `cmd stop`; FEED prosi o potwierdzenie.
 
 ---
 

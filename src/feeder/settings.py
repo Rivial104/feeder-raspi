@@ -73,10 +73,14 @@ class Settings:
                 raise SettingsError(f"cannot read settings {path}: {exc}") from exc
         settings = cls.from_dict(raw)
         if simulate:
+            storage = settings.storage
+            if storage.data_dir == StorageSettings().data_dir:
+                storage = StorageSettings(data_dir=Path("data"))  # writable on a dev machine
             settings = dataclasses.replace(
                 settings,
                 simulate=True,
                 camera=dataclasses.replace(settings.camera, backend="fake"),
+                storage=storage,
             )
         return settings
 
