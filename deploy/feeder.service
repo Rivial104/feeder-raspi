@@ -1,0 +1,34 @@
+[Unit]
+Description=Feeder controller (bird feeder: STM32 over UART, camera, web UI)
+After=network-online.target time-sync.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=feeder
+Group=feeder
+# Supplementary groups (dialout, video, render, gpio) come from /etc/group,
+# set up by install.sh. SupplementaryGroups= is deliberately not used: a
+# missing group would make the whole unit fail.
+ExecStart=/opt/feeder/venv/bin/python -m feeder --config /etc/feeder/feeder.toml
+# StateDirectory creates /var/lib/feeder owned by the service user.
+StateDirectory=feeder
+WorkingDirectory=/var/lib/feeder
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+# The app shuts down gracefully on SIGTERM.
+KillSignal=SIGTERM
+
+# Light hardening. It must not break access to the serial port
+# (/dev/ttyAMA0) or the camera (/dev/video*, /dev/media*, /dev/dma_heap/*),
+# so PrivateDevices, DevicePolicy, ProtectKernelTunables and
+# ProtectSystem=strict are intentionally not used.
+NoNewPrivileges=yes
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

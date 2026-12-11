@@ -1,8 +1,7 @@
 # Test na sprzęcie: Raspberry Pi 5 + STM32 + kamera CSI
 
-Instrukcja do sprawdzenia tego, co już jest zrobione (etapy 0–6), na prawdziwym sprzęcie.
-Strona WWW jest na razie szkieletem (stan w JSON-ie + terminal); pełny interfejs to etap 7,
-a systemd i Tailscale to etapy 8–9. Do testu wystarczy uruchomienie ręczne.
+Instrukcja do sprawdzenia aplikacji na prawdziwym sprzęcie. Najpierw uruchomienie ręczne
+(punkty 1–7), na końcu instalacja jako usługa systemd i dostęp przez Tailscale (punkt 8).
 
 Wyniki, które warto mi odesłać, są oznaczone **[odeślij]**.
 
@@ -84,13 +83,22 @@ port = 8080
 data_dir = "/home/<twoj-uzytkownik>/feeder-data"
 ```
 
+Najpierw autodiagnostyka: sprawdza konfigurację rozruchu, port, odbiór STATUS od STM, NTP i kamerę,
+a przy każdym błędzie podpowiada, co poprawić:
+
 ```bash
 cd ~/feeder-raspi
+.venv/bin/python -m feeder --check --config ~/feeder.toml
+```
+
+**[odeślij]** wynik `--check`. Gdy wszystko jest `OK`, uruchom aplikację:
+
+```bash
 .venv/bin/python -m feeder --config ~/feeder.toml --repl
 ```
 
 Logi lecą na ekran, a pod nimi działa terminal `feeder>` (to samo co na stronie). `help` pokazuje komendy.
-W przeglądarce na PC: `http://<ip-raspi>:8080` (szkielet), `/stream.mjpg` (podgląd), `/snapshot.jpg`.
+W przeglądarce na PC: `http://<ip-raspi>:8080` (pełny interfejs), `/stream.mjpg` (sam podgląd), `/snapshot.jpg`.
 
 ## 6. Lista kontrolna: STM
 
@@ -119,9 +127,36 @@ W przeglądarce na PC: `http://<ip-raspi>:8080` (szkielet), `/stream.mjpg` (podg
 | 16 | ostrość | domyślnie ciągły AF; jeśli „pływa”, w `[camera]` ustaw `focus = "2.5"` (dioptrie; ~2.5 to ok. 40 cm) i porównaj |
 | 17 | obciążenie, przy otwartym podglądzie i bez niego | `top` (CPU procesu python), `vcgencmd measure_temp`, `vcgencmd get_throttled` (ma być `0x0`) **[odeślij]** |
 
-## 8. Co odesłać
+## 8. Instalacja jako usługa i Tailscale
 
-- wynik `ls -l /dev/ttyAMA0 /dev/serial*` (punkt 2),
+Po testach ręcznych (zatrzymaj ręcznie uruchomioną aplikację, bo port może mieć tylko jeden program):
+
+```bash
+cd ~/feeder-raspi
+sudo ./deploy/install.sh          # ponownie po każdym git pull
+journalctl -u feeder -f           # logi usługi
+```
+
+Usługa słucha na `127.0.0.1:8080` (konfiguracja w `/etc/feeder/feeder.toml`, dane w `/var/lib/feeder`).
+Dostęp z zewnątrz tylko przez Tailscale:
+
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up
+sudo tailscale serve --bg 8080
+tailscale serve status            # adres https://<nazwa-raspi>.<tailnet>.ts.net
+```
+
+| # | Co zrobić | Czego się spodziewać |
+|---|---|---|
+| 18 | `sudo reboot` | po starcie usługa działa sama (`systemctl status feeder`), STM dostaje konfigurację |
+| 19 | strona z telefonu przez Tailscale (Wi-Fi wyłączone, sieć komórkowa) | pełny interfejs po HTTPS; podgląd kamery działa |
+| 20 | `cmd spin` z telefonu, potem `log` | wpis z Twoim loginem Tailscale: `(by ...@...)` |
+| 21 | `sudo systemctl kill -s SIGKILL feeder` | systemd uruchamia usługę ponownie w ciągu kilku sekund |
+
+## 9. Co odesłać
+
+- wynik `ls -l /dev/ttyAMA0 /dev/serial*` (punkt 2) i `--check` (punkt 5),
 - odpowiedź na punkt 6 (limit kolejki),
 - wyjście komend `link` i `camera` po kilku minutach pracy,
 - wszystkie linie `WARNING` / `ERROR` z logu,

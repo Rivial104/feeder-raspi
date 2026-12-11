@@ -701,27 +701,17 @@ Ustawienia są ładowane przez `tomllib` (w bibliotece standardowej) do `datacla
    Pi 5 ma wbudowany zegar RTC. Z bateryjką w złączu BAT czas przetrwa restart bez internetu; aplikacja i tak czeka z `TIME_SYNC` na synchronizację NTP.
 4. **Chłodzenie:** Active Cooler albo obudowa z wentylatorem. Kamera 24/7 i (później) analiza obrazu trzymają CPU pod stałym obciążeniem.
 5. **Dysk:** zdjęcia, wycinki ptaków i ewentualne nagrania zapisuj na SSD (NVMe przez nakładkę M.2), nie na kartę SD, która zużywa się przy ciągłym zapisie.
-6. **Aplikacja:** użytkownik systemowy `feeder` w grupach `dialout` i `video`, kod w `/opt/feeder`, venv tworzony z `--system-site-packages` (Picamera2, numpy i simplejpeg są z apt, nie z pip), instalacja `pip install -e .` **bez** grup `[dev]`/`[camera]`, żeby pip nie podmienił numpy, pod które zbudowana jest Picamera2. Szczegółowa procedura testu na sprzęcie: [hardware-test.md](hardware-test.md).
-7. **systemd** (`deploy/feeder.service`):
-   ```ini
-   [Unit]
-   Description=Feeder controller
-   After=network-online.target
-   Wants=network-online.target
-
-   [Service]
-   User=feeder
-   SupplementaryGroups=dialout video
-   ExecStart=/opt/feeder/.venv/bin/python -m feeder --config /etc/feeder/feeder.toml
-   StateDirectory=feeder
-   Restart=always
-   RestartSec=2
-
-   [Install]
-   WantedBy=multi-user.target
-   ```
-8. **Tailscale:** `curl -fsSL https://tailscale.com/install.sh | sh`, `sudo tailscale up`, `sudo tailscale serve --bg 8080`.
-9. **Aktualizacje:** `git pull` + `pip install -e .` + `systemctl restart feeder` (skrypt `deploy/install.sh`), albo `rsync` z komputera deweloperskiego.
+6. **Diagnostyka:** `python -m feeder --check` sprawdza po kolei: ustawienia, katalog danych, `config.txt`/`cmdline.txt`, port szeregowy, odbiór STATUS od STM, NTP i strefę czasową, kamerę, port WWW i stan usługi. Każdy błąd ma podpowiedź, jak go naprawić.
+7. **Instalacja jako usługa:** `sudo ./deploy/install.sh` z katalogu repozytorium (ponownie po każdym `git pull`):
+   - pakiety apt `python3-venv`, `python3-picamera2`;
+   - użytkownik systemowy `feeder` w grupach `dialout`, `video` (i `render`, `gpio`, jeśli istnieją);
+   - venv `/opt/feeder/venv` z `--system-site-packages` (Picamera2, numpy i simplejpeg są z apt), instalacja `pip install <repo>` **bez** grup `[dev]`/`[camera]`, żeby pip nie podmienił numpy, pod które zbudowana jest Picamera2;
+   - konfiguracja `/etc/feeder/feeder.toml` (tworzona z przykładu tylko, jeśli jej nie ma);
+   - unit [deploy/feeder.service](../deploy/feeder.service): `Restart=always`, dane w `/var/lib/feeder` (`StateDirectory`), lekkie utwardzenie, które nie blokuje dostępu do UART i kamery;
+   - skrypt tylko ostrzega o brakującym `dtparam=uart0=on` czy konsoli na UART, nigdy nie zmienia plików w `/boot`.
+   Usunięcie: `sudo ./deploy/uninstall.sh` (konfiguracja i dane zostają; `--purge` usuwa wszystko). Logi: `journalctl -u feeder -f`.
+8. **Tailscale:** `curl -fsSL https://tailscale.com/install.sh | sh`, `sudo tailscale up`, potem `sudo tailscale serve --bg 8080`. Strona jest pod `https://<nazwa-raspi>.<tailnet>.ts.net`; w panelu Tailscale wyłącz wygasanie klucza dla Raspi (Key expiry).
+9. **Procedura testu na sprzęcie:** [hardware-test.md](hardware-test.md).
 
 Raspi jest podłączone kablem do routera, więc adres w LAN-ie nie ma znaczenia: dostęp i tak idzie przez Tailscale.
 

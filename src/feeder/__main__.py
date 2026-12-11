@@ -22,6 +22,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--repl", action="store_true", help="also read console commands from stdin (development)"
     )
+    parser.add_argument(
+        "--check", action="store_true", help="run hardware self-diagnostics and exit"
+    )
     parser.add_argument("--log-level", default="INFO")
     return parser.parse_args(argv)
 
@@ -41,6 +44,13 @@ def main(argv: list[str] | None = None) -> int:
     except SettingsError as exc:
         print(f"feeder: {exc}", file=sys.stderr)
         return 2
+    if args.check:
+        from feeder.doctor import Doctor
+
+        doctor = Doctor(settings, config_path=args.config)
+        results = doctor.run()
+        print(doctor.report(results, color=sys.stdout.isatty()))
+        return doctor.exit_code(results)
     app = Application(settings)
     if args.repl:
         from feeder.console.repl import ReplService
