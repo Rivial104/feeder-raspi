@@ -68,7 +68,26 @@ def default_run_command(cmd: list[str]) -> tuple[int, str]:
     return proc.returncode, proc.stdout
 
 
+def _owner(path: Path) -> str | None:
+    try:
+        return path.owner()
+    except (OSError, KeyError, NotImplementedError):
+        return None
+
+
+def _current_user() -> str:
+    import getpass
+
+    try:
+        return getpass.getuser()
+    except Exception:
+        return str(os.getuid())
+
+
 def _picamera2_info() -> list[dict]:
+    from feeder.camera.picamera2_camera import quiet_libcamera
+
+    quiet_libcamera()
     from picamera2 import Picamera2  # type: ignore[import-not-found]
 
     return list(Picamera2.global_camera_info())
@@ -183,6 +202,17 @@ class Doctor:
             with tempfile.NamedTemporaryFile(dir=d, prefix=".doctor-"):
                 pass
         except OSError as exc:
+            owner, me = _owner(d), _current_user()
+            if isinstance(exc, PermissionError) and owner and owner != me:
+                # The usual case on the Pi: /var/lib/feeder belongs to the service user.
+                return [
+                    CheckResult(
+                        "data dir",
+                        Status.OK,
+                        f"{d} belongs to {owner} (writable for the service running as {owner}, "
+                        f"not for {me})",
+                    )
+                ]
             return [
                 CheckResult(
                     "data dir",

@@ -21,6 +21,16 @@ AF_MODE_CONTINUOUS = 2
 CAPTURE_TIMEOUT_S = 3.0
 
 
+def quiet_libcamera() -> None:
+    """Keep libcamera/Picamera2 start-up chatter out of the logs (errors still show).
+
+    libcamera reads LIBCAMERA_LOG_LEVELS when its camera manager starts, so call this
+    before the first Picamera2 use. An explicitly set variable is respected.
+    """
+    os.environ.setdefault("LIBCAMERA_LOG_LEVELS", "*:ERROR")
+    logging.getLogger("picamera2").setLevel(logging.WARNING)
+
+
 class Picamera2Camera(Camera):
     def __init__(
         self,
@@ -40,8 +50,7 @@ class Picamera2Camera(Camera):
         self._lores_actual = lores_size
 
     def open(self) -> CameraInfo:
-        # libcamera is chatty at INFO level; keep its warnings and errors.
-        os.environ.setdefault("LIBCAMERA_LOG_LEVELS", "*:WARN")
+        quiet_libcamera()
         try:
             from picamera2 import Picamera2
         except ImportError as exc:

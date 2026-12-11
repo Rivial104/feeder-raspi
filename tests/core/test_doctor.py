@@ -356,3 +356,44 @@ def test_main_check_missing_port(tmp_path, capsys):
     assert main(["--check", "--config", str(cfg)]) == 1
     out = capsys.readouterr().out
     assert "serial port" in out and "FAIL" in out
+
+
+def _deny_write(*args, **kwargs):
+    raise PermissionError(13, "Permission denied")
+
+
+def test_data_dir_owned_by_service_user_is_ok(tmp_path, monkeypatch):
+    import feeder.doctor as doctor_module
+
+    monkeypatch.setattr(doctor_module.tempfile, "NamedTemporaryFile", _deny_write)
+    monkeypatch.setattr(doctor_module, "_owner", lambda path: "feeder")
+    monkeypatch.setattr(doctor_module, "_current_user", lambda: "rivial")
+    r = one(Doctor(make_settings(tmp_path), run_command=no_cmd).run(), "data dir")
+    assert r.status is Status.OK
+    assert "belongs to feeder" in r.detail
+
+
+def test_data_dir_not_writable_for_its_owner_fails(tmp_path, monkeypatch):
+    import feeder.doctor as doctor_module
+
+    monkeypatch.setattr(doctor_module.tempfile, "NamedTemporaryFile", _deny_write)
+    monkeypatch.setattr(doctor_module, "_owner", lambda path: "rivial")
+    monkeypatch.setattr(doctor_module, "_current_user", lambda: "rivial")
+    r = one(Doctor(make_settings(tmp_path), run_command=no_cmd).run(), "data dir")
+    assert r.status is Status.FAIL
+
+
+def test_quiet_libcamera_respects_explicit_setting(monkeypatch):
+    import logging
+
+    from feeder.camera.picamera2_camera import quiet_libcamera
+
+    monkeypatch.setenv("LIBCAMERA_LOG_LEVELS", "*:DEBUG")
+    quiet_libcamera()
+    import os
+
+    assert os.environ["LIBCAMERA_LOG_LEVELS"] == "*:DEBUG"
+    assert logging.getLogger("picamera2").level == logging.WARNING
+    monkeypatch.delenv("LIBCAMERA_LOG_LEVELS")
+    quiet_libcamera()
+    assert os.environ["LIBCAMERA_LOG_LEVELS"] == "*:ERROR"
