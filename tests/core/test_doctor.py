@@ -397,3 +397,28 @@ def test_quiet_libcamera_respects_explicit_setting(monkeypatch):
     monkeypatch.delenv("LIBCAMERA_LOG_LEVELS")
     quiet_libcamera()
     assert os.environ["LIBCAMERA_LOG_LEVELS"] == "*:ERROR"
+
+
+def _detector_settings(tmp_path, **kw):
+    s = make_settings(tmp_path)
+    return dataclasses.replace(s, detector=dataclasses.replace(s.detector, **kw))
+
+
+def test_detector_skipped_when_fake_or_disabled(tmp_path):
+    for kw in ({"backend": "fake"}, {"enabled": False}):
+        s = _detector_settings(tmp_path, **kw)
+        assert one(Doctor(s, run_command=no_cmd).run(), "detector").status is Status.SKIP
+
+
+def test_detector_missing_model_warns(tmp_path):
+    s = _detector_settings(tmp_path, model="models/none.onnx")
+    r = one(Doctor(s, run_command=no_cmd).run(), "detector")
+    assert r.status is Status.WARN and "export_yolo" in r.hint
+
+
+def test_detector_model_present(tmp_path):
+    model = tmp_path / "m.onnx"
+    model.write_bytes(b"x" * 2048)
+    s = _detector_settings(tmp_path, model=str(model))
+    r = one(Doctor(s, run_command=no_cmd).run(), "detector")
+    assert r.status is Status.OK

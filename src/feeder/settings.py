@@ -68,7 +68,23 @@ class CaptureSettings:
 
 
 @dataclass(frozen=True)
+class DetectorSettings:
+    """Object detector that tags saved captures (stage 10.2): bird, cat, ..."""
+
+    enabled: bool = True
+    backend: Literal["onnx", "fake"] = "onnx"
+    model: str = "models/yolo11n.onnx"  # relative to storage.data_dir, or absolute
+    confidence: float = 0.35
+    threads: int = 2
+    backlog: int = (
+        200  # untagged captures (e.g. from before the model was installed) to tag at start
+    )
+
+
+@dataclass(frozen=True)
 class VisionSettings:
+    """Reserved (analysis on a PC). Not used yet; kept so existing config files still load."""
+
     enabled: bool = False
     mode: Literal["local", "remote"] = "local"
 
@@ -80,6 +96,7 @@ class Settings:
     web: WebSettings = field(default_factory=WebSettings)
     storage: StorageSettings = field(default_factory=StorageSettings)
     capture: CaptureSettings = field(default_factory=CaptureSettings)
+    detector: DetectorSettings = field(default_factory=DetectorSettings)
     vision: VisionSettings = field(default_factory=VisionSettings)
     simulate: bool = False  # --sim: STM simulator + fake camera instead of hardware
 
@@ -101,6 +118,7 @@ class Settings:
                 settings,
                 simulate=True,
                 camera=dataclasses.replace(settings.camera, backend="fake"),
+                detector=dataclasses.replace(settings.detector, backend="fake"),
                 storage=storage,
             )
         return settings

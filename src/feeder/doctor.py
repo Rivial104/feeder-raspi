@@ -129,6 +129,7 @@ class Doctor:
             ("STM link", self._check_stm),
             ("clock", self._check_clock),
             ("camera", self._check_camera),
+            ("detector", self._check_detector),
             ("web port", self._check_web),
             ("service", self._check_service),
         ]
@@ -406,6 +407,38 @@ class Doctor:
             detail = ("NTP synchronized, " if synced else "NTP not synchronized, ") + tz_text
             return [CheckResult("clock", Status.WARN, detail, "; ".join(problems))]
         return [CheckResult("clock", Status.OK, f"NTP synchronized, {tz_text}")]
+
+    def _check_detector(self) -> list[CheckResult]:
+        d = self._s.detector
+        if not d.enabled or d.backend == "fake":
+            return [
+                CheckResult("detector", Status.SKIP, f"enabled={d.enabled}, backend={d.backend}")
+            ]
+        try:
+            import onnxruntime  # type: ignore[import-not-found]  # noqa: F401
+        except ImportError:
+            return [
+                CheckResult(
+                    "detector",
+                    Status.WARN,
+                    "onnxruntime is not installed: photos are saved but not tagged",
+                    "re-run sudo ./deploy/install.sh (it installs onnxruntime)",
+                )
+            ]
+        model = Path(d.model)
+        if not model.is_absolute():
+            model = Path(self._s.storage.data_dir) / model
+        if not model.is_file():
+            return [
+                CheckResult(
+                    "detector",
+                    Status.WARN,
+                    f"model {model} not found: photos are saved but not tagged",
+                    "run tools/export_yolo.sh on a PC and copy the .onnx file there",
+                )
+            ]
+        size_mb = model.stat().st_size / 1024**2
+        return [CheckResult("detector", Status.OK, f"{model} ({size_mb:.1f} MB)")]
 
     def _check_camera(self) -> list[CheckResult]:
         name = "camera"

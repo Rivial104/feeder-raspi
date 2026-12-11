@@ -9,7 +9,8 @@ import os
 import sqlite3
 import tempfile
 import threading
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -33,11 +34,44 @@ CREATE INDEX IF NOT EXISTS idx_captures_ts ON captures (ts);
 CREATE INDEX IF NOT EXISTS idx_captures_event ON captures (event_id);
 """
 
-_COLUMNS = "id, ts, event_id, path, thumb_path, score, bbox, width, height, bytes"
+_SCHEMA_VERSION = 1
+
+_MIGRATION_1 = """
+CREATE TABLE IF NOT EXISTS detections (
+    id INTEGER PRIMARY KEY,
+    capture_id INTEGER NOT NULL REFERENCES captures(id) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    score REAL NOT NULL,
+    x0 REAL,
+    y0 REAL,
+    x1 REAL,
+    y1 REAL
+);
+CREATE INDEX IF NOT EXISTS idx_detections_label ON detections (label, capture_id);
+CREATE INDEX IF NOT EXISTS idx_detections_capture ON detections (capture_id);
+"""
+
+_COLUMNS = "id, ts, event_id, path, thumb_path, score, bbox, width, height, bytes, analyzed"
 
 
 def _iso(ts: float) -> str:
     return datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds")
+
+
+@dataclass(frozen=True)
+class StoredDetection:
+    """One object detection attached to a capture (box normalised 0..1)."""
+
+    label: str
+    score: float
+    box: tuple[float, float, float, float]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "label": self.label,
+            "score": round(self.score, 3),
+            "box": [round(v, 4) for v in self.box],
+        }
 
 
 @dataclass(frozen=True)
@@ -54,6 +88,16 @@ class Capture:
     width: int
     height: int
     bytes: int
+    analyzed: bool = False
+    detections: tuple[StoredDetection, ...] = field(default=())
+
+    @property
+    def labels(self) -> list[str]:
+        """Unique detected labels, best score first."""
+        seen: dict[str, None] = {}
+        for det in sorted(self.detections, key=lambda d: -d.score):
+            seen.setdefault(det.label, None)
+        return list(seen)
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-friendly dict with ts as ISO-8601 local time."""
@@ -68,6 +112,8 @@ class Capture:
             "bytes": self.bytes,
             "url": f"/captures/{self.id}.jpg",
             "thumb_url": f"/captures/{self.id}/thumb.jpg",
+            "analyzed": self.analyzed,
+            "detections": [d.to_dict() for d in self.detections],
         }
 
 
@@ -84,7 +130,33 @@ def _row_to_capture(row: tuple[Any, ...]) -> Capture:
         width=row[7],
         height=row[8],
         bytes=row[9],
+        analyzed=bool(row[10]),
     )
+
+
+def _field(obj: Any, name: str) -> Any:
+    return obj[name] if isinstance(obj, dict) else getattr(obj, name)
+
+
+def _migrate(db: sqlite3.Connection) -> None:
+    """Bring the database up to _SCHEMA_VERSION in place; idempotent."""
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version >= _SCHEMA_VERSION:
+        return
+    db.execute("BEGIN")
+    try:
+        if version < 1:
+            cols = {r[1] for r in db.execute("PRAGMA table_info(captures)")}
+            if "analyzed" not in cols:
+                db.execute("ALTER TABLE captures ADD COLUMN analyzed INTEGER NOT NULL DEFAULT 0")
+            for stmt in _MIGRATION_1.split(";"):
+                if stmt.strip():
+                    db.execute(stmt)
+        db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
 
 
 def _write_atomic(path: Path, data: bytes) -> None:
@@ -122,8 +194,10 @@ class CaptureStore:
             try:
                 db.execute("PRAGMA journal_mode=WAL")
                 db.execute("PRAGMA synchronous=NORMAL")
+                db.execute("PRAGMA foreign_keys=ON")
                 db.executescript(_SCHEMA)
                 db.commit()
+                _migrate(db)
             except BaseException:
                 db.close()
                 raise
@@ -207,29 +281,116 @@ class CaptureStore:
     def get(self, capture_id: int) -> Capture | None:
         """Return the capture with this id, or None."""
         with self._lock:
-            row = (
+            db = self._conn()
+            row = db.execute(
+                f"SELECT {_COLUMNS} FROM captures WHERE id = ?", (capture_id,)
+            ).fetchone()
+            if not row:
+                return None
+            return self._with_detections(db, [_row_to_capture(row)])[0]
+
+    @staticmethod
+    def _with_detections(db: sqlite3.Connection, caps: list[Capture]) -> list[Capture]:
+        """Attach detections to captures using a single query."""
+        if not caps:
+            return caps
+        marks = ",".join("?" * len(caps))
+        by_id: dict[int, list[StoredDetection]] = {}
+        rows = db.execute(
+            f"SELECT capture_id, label, score, x0, y0, x1, y1 FROM detections"
+            f" WHERE capture_id IN ({marks}) ORDER BY capture_id, score DESC, id",
+            [c.id for c in caps],
+        )
+        for cid, label, score, x0, y0, x1, y1 in rows:
+            box = (x0 or 0.0, y0 or 0.0, x1 or 0.0, y1 or 0.0)
+            by_id.setdefault(cid, []).append(StoredDetection(label, score, box))
+        return [replace(c, detections=tuple(by_id.get(c.id, ()))) for c in caps]
+
+    def set_detections(self, capture_id: int, detections: Iterable[Any]) -> None:
+        """Replace the detections of a capture and mark it analyzed; unknown id is ignored."""
+        rows = []
+        for det in detections:
+            x0, y0, x1, y1 = (float(v) for v in _field(det, "box"))
+            rows.append((str(_field(det, "label")), float(_field(det, "score")), x0, y0, x1, y1))
+        with self._lock:
+            db = self._conn()
+            try:
+                if not db.execute("SELECT 1 FROM captures WHERE id = ?", (capture_id,)).fetchone():
+                    return
+                db.execute("DELETE FROM detections WHERE capture_id = ?", (capture_id,))
+                db.executemany(
+                    "INSERT INTO detections (capture_id, label, score, x0, y0, x1, y1)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    [(capture_id, *r) for r in rows],
+                )
+                db.execute("UPDATE captures SET analyzed = 1 WHERE id = ?", (capture_id,))
+                db.commit()
+            except BaseException:
+                with contextlib.suppress(sqlite3.Error):
+                    db.rollback()
+                raise
+
+    def pending_analysis(self, limit: int = 100) -> list[Capture]:
+        """Captures not yet analyzed, newest first."""
+        with self._lock:
+            rows = (
                 self._conn()
-                .execute(f"SELECT {_COLUMNS} FROM captures WHERE id = ?", (capture_id,))
-                .fetchone()
+                .execute(
+                    f"SELECT {_COLUMNS} FROM captures WHERE analyzed = 0 ORDER BY id DESC LIMIT ?",
+                    (max(0, limit),),
+                )
+                .fetchall()
             )
-        return _row_to_capture(row) if row else None
+        return [_row_to_capture(r) for r in rows]
+
+    def label_counts(self) -> dict[str, int]:
+        """Number of captures having each label."""
+        with self._lock:
+            rows = (
+                self._conn()
+                .execute(
+                    "SELECT label, COUNT(DISTINCT capture_id) AS n FROM detections"
+                    " GROUP BY label ORDER BY n DESC, label"
+                )
+                .fetchall()
+            )
+        return {label: n for label, n in rows}
 
     def file_path(self, capture: Capture, *, thumb: bool = False) -> Path:
         """Absolute path of the photo (or thumbnail); the file may no longer exist."""
         return self._root / (capture.thumb_path if thumb else capture.path)
 
-    def recent(self, limit: int = 50, before_id: int | None = None) -> list[Capture]:
-        """Newest captures first; pass before_id to page backwards."""
-        sql = f"SELECT {_COLUMNS} FROM captures"
+    def recent(
+        self,
+        limit: int = 50,
+        before_id: int | None = None,
+        label: str | None = None,
+        labels: Iterable[str] | None = None,
+    ) -> list[Capture]:
+        """Newest captures first; pass before_id to page backwards.
+
+        label/labels restrict to captures with a detection of that label (any of them);
+        an empty labels collection means no label filter.
+        """
+        wanted = ([label] if label is not None else []) + list(labels or [])
+        where: list[str] = []
         args: list[Any] = []
         if before_id is not None:
-            sql += " WHERE id < ?"
+            where.append("id < ?")
             args.append(before_id)
+        if wanted:
+            marks = ",".join("?" * len(wanted))
+            where.append(f"id IN (SELECT capture_id FROM detections WHERE label IN ({marks}))")
+            args.extend(wanted)
+        sql = f"SELECT {_COLUMNS} FROM captures"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY id DESC LIMIT ?"
         args.append(max(0, limit))
         with self._lock:
-            rows = self._conn().execute(sql, args).fetchall()
-        return [_row_to_capture(r) for r in rows]
+            db = self._conn()
+            rows = db.execute(sql, args).fetchall()
+            return self._with_detections(db, [_row_to_capture(r) for r in rows])
 
     def stats(self) -> dict[str, Any]:
         """Return counts, sizes and time range of stored captures."""
@@ -242,6 +403,8 @@ class CaptureStore:
             ).fetchone()
             today = db.execute("SELECT COUNT(*) FROM captures WHERE ts >= ?", (midnight,))
             today_count = today.fetchone()[0]
+            analyzed = db.execute("SELECT COUNT(*) FROM captures WHERE analyzed = 1").fetchone()[0]
+            labels = self.label_counts()
         return {
             "count": count,
             "events": events,
@@ -250,6 +413,9 @@ class CaptureStore:
             "oldest": _iso(oldest) if oldest is not None else None,
             "newest": _iso(newest) if newest is not None else None,
             "today": today_count,
+            "analyzed": analyzed,
+            "pending": count - analyzed,
+            "labels": labels,
         }
 
     def enforce_retention(self) -> int:
@@ -260,12 +426,23 @@ class CaptureStore:
             if total <= self._max_bytes:
                 return 0
             victims: list[tuple[int, str, str]] = []
-            cursor = db.execute("SELECT id, path, thumb_path, bytes FROM captures ORDER BY ts, id")
-            for cid, path, thumb_path, size in cursor:
-                if total <= self._max_bytes:
-                    break
-                victims.append((cid, path, thumb_path))
-                total -= size
+            chosen: set[int] = set()
+            # First "nothing seen" captures (analyzed, no detections), then oldest overall.
+            queries = (
+                "SELECT id, path, thumb_path, bytes FROM captures WHERE analyzed = 1"
+                " AND NOT EXISTS (SELECT 1 FROM detections d WHERE d.capture_id = captures.id)"
+                " ORDER BY ts, id",
+                "SELECT id, path, thumb_path, bytes FROM captures ORDER BY ts, id",
+            )
+            for query in queries:
+                for cid, path, thumb_path, size in db.execute(query).fetchall():
+                    if total <= self._max_bytes:
+                        break
+                    if cid in chosen:
+                        continue
+                    chosen.add(cid)
+                    victims.append((cid, path, thumb_path))
+                    total -= size
             dirs: set[Path] = set()
             for _, path, thumb_path in victims:
                 for rel in (path, thumb_path):

@@ -145,3 +145,56 @@ def test_state_contains_captures(client, service):
 
 def test_state_without_captures(rig):
     assert make_client(rig, None).get("/api/state").json()["captures"] == {"enabled": False}
+
+
+def det(label, box=(0.1, 0.2, 0.5, 0.6), score=0.87):
+    return {"label": label, "score": score, "box": list(box)}
+
+
+@pytest.fixture
+def tagged(service):
+    store = service.store
+    store.set_detections(5, [det("bird"), det("bird", score=0.5)])
+    store.set_detections(4, [det("cat")])
+    store.set_detections(3, [det("person")])
+    store.set_detections(2, [det("bird")])
+    return service
+
+
+def ids(client, query=""):
+    data = client.get(f"/api/captures?{query}").json()
+    return [c["id"] for c in data["captures"]]
+
+
+def test_filter_default_all(client, tagged):
+    data = client.get("/api/captures").json()
+    assert data["filter"] == "all"
+    assert [c["id"] for c in data["captures"]] == [5, 4, 3, 2, 1]
+    first = data["captures"][0]
+    assert first["analyzed"] is True
+    assert first["detections"][0]["box"] == [0.1, 0.2, 0.5, 0.6]
+    assert data["captures"][-1]["analyzed"] is False
+
+
+def test_filter_birds_animals_label(client, tagged):
+    assert ids(client, "filter=birds") == [5, 2]
+    assert ids(client, "filter=animals") == [5, 4, 2]
+    assert ids(client, "filter=person") == [3]
+    assert ids(client, "filter=cat") == [4]
+    assert client.get("/api/captures?filter=birds").json()["filter"] == "birds"
+
+
+def test_filter_paging(client, tagged):
+    assert ids(client, "filter=birds&limit=1") == [5]
+    assert ids(client, "filter=birds&limit=1&before=5") == [2]
+    assert ids(client, "filter=birds&before=2") == []
+    assert ids(client, "filter=animals&before=5") == [4, 2]
+
+
+@pytest.mark.parametrize("value", ["Bird", "bird1", "a_b", "", "x" * 41, "bird;drop"])
+def test_filter_invalid(client, value):
+    assert client.get("/api/captures", params={"filter": value}).status_code == 422
+
+
+def test_response_has_detector_info(client):
+    assert client.get("/api/captures").json()["detector"] == {"enabled": False}

@@ -24,7 +24,7 @@ from feeder.core.eventlog import EventLog
 from feeder.core.lifecycle import Service
 from feeder.settings import CaptureSettings
 from feeder.vision.motion import MotionDetector, MotionResult
-from feeder.vision.store import CaptureStore
+from feeder.vision.store import Capture, CaptureStore
 
 log = logging.getLogger(__name__)
 
@@ -73,6 +73,7 @@ class CaptureService(FrameSink, Service):
         settings: CaptureSettings,
         *,
         events: EventLog | None = None,
+        on_saved: Callable[[Capture], None] | None = None,
         now: Callable[[], dt.datetime] = dt.datetime.now,
         wall_time: Callable[[], float] = time.time,
     ) -> None:
@@ -83,6 +84,8 @@ class CaptureService(FrameSink, Service):
         self._settings = settings
         self._hours = parse_active_hours(settings.active_hours)
         self._events = events
+        self._on_saved = on_saved
+        self.tagger: Any = None  # TaggingService, set by Application; only for stats()
         self._now = now
         self._wall_time = wall_time
         self._latest: CameraFrame | None = None
@@ -167,7 +170,7 @@ class CaptureService(FrameSink, Service):
         photo = encode_main(frame, self._settings.photo_quality)
         thumb = encode_lores(frame, THUMB_QUALITY)
         height, width = frame.main.shape[:2]
-        self.store.add(
+        capture = self.store.add(
             photo,
             thumb,
             ts=self._wall_time(),
@@ -180,6 +183,8 @@ class CaptureService(FrameSink, Service):
         event.photos += 1
         event.last_photo = frame.timestamp
         self.photos_saved += 1
+        if self._on_saved is not None:
+            self._on_saved(capture)
 
     def _end_event(self) -> None:
         event, self._event = self._event, None
@@ -211,4 +216,5 @@ class CaptureService(FrameSink, Service):
             "events_seen": self.events_seen,
             "errors": self.errors,
             "store": self.store.stats(),
+            "detector": self.tagger.stats() if self.tagger is not None else {"enabled": False},
         }

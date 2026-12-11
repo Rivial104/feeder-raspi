@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
 from feeder.vision.capture import CaptureService
+from feeder.vision.detector import ANIMAL_LABELS
 from feeder.web.server import get_actor, get_context
 
 router = APIRouter()
@@ -39,13 +40,22 @@ async def list_captures(
     request: Request,
     limit: Annotated[int, Query(ge=1, le=200)] = 30,
     before: Annotated[int | None, Query(ge=1)] = None,
+    filter: Annotated[str, Query(pattern=r"^[a-z ]{1,40}$")] = "all",  # noqa: A002
 ) -> dict[str, Any]:
     captures = _service(request)
-    items = captures.store.recent(limit, before)
+    if filter == "all":
+        items = captures.store.recent(limit, before)
+    elif filter == "animals":
+        items = captures.store.recent(limit, before, labels=sorted(ANIMAL_LABELS))
+    else:
+        label = "bird" if filter == "birds" else filter
+        items = captures.store.recent(limit, before, label=label)
     return {
         "captures": [c.to_dict() for c in items],
         "stats": captures.store.stats(),
         "paused": captures.paused,
+        "filter": filter,
+        "detector": captures.stats().get("detector", {"enabled": False}),
     }
 
 

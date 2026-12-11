@@ -23,7 +23,7 @@ const status = new StatusPanel(document.getElementById("status"), {
 
 const gallery = new Gallery();
 const camera = new CameraView(document.getElementById("camera"), {
-  onGallery: () => gallery.open(),
+  onGallery: (filter) => gallery.open({ filter }),
 });
 
 const conn = document.getElementById("conn");

@@ -20,8 +20,14 @@ camera = [
     "numpy>=1.24",
     "simplejpeg>=1.7",
 ]
+# Bird/animal detector (stage 10.2). On the Pi install.sh adds it with numpy pinned to the
+# apt version, so pip never replaces the numpy that Picamera2 was built against.
+detector = [
+    "onnxruntime>=1.17",
+]
 dev = [
-    "feeder[camera]",
+    "feeder[camera,detector]",
+    "onnx>=1.15",
     "pytest>=8",
     "pytest-asyncio>=0.23",
     "httpx>=0.27",

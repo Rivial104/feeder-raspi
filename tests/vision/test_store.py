@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 import re
+import sqlite3
 import threading
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -189,3 +191,253 @@ def test_concurrent_adds(store: CaptureStore) -> None:
     assert errors == []
     assert store.stats()["count"] == 100
     assert len(store.recent(1000)) == 100
+
+
+# --- detections / schema migration ---------------------------------------------------
+
+OLD_SCHEMA = """
+CREATE TABLE IF NOT EXISTS captures (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    event_id INTEGER NOT NULL,
+    path TEXT NOT NULL DEFAULT '',
+    thumb_path TEXT NOT NULL DEFAULT '',
+    score REAL NOT NULL,
+    bbox TEXT,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    bytes INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_captures_ts ON captures (ts);
+CREATE INDEX IF NOT EXISTS idx_captures_event ON captures (event_id);
+"""
+
+
+@dataclass(frozen=True)
+class Det:
+    label: str
+    class_id: int
+    score: float
+    box: tuple[float, float, float, float] = (0.1, 0.2, 0.3, 0.4)
+
+
+def _det_count(s: CaptureStore) -> int:
+    return s._conn().execute("SELECT COUNT(*) FROM detections").fetchone()[0]
+
+
+def test_migration_from_version_0(tmp_path: Path) -> None:
+    root = tmp_path / "data"
+    (root / "2024-01-01").mkdir(parents=True)
+    paths = []
+    db = sqlite3.connect(root / "captures.db")
+    db.executescript(OLD_SCHEMA)
+    for i in (1, 2):
+        rel, thumb = f"2024-01-01/a{i}.jpg", f"2024-01-01/a{i}.thumb.jpg"
+        (root / rel).write_bytes(b"P" * 100)
+        (root / thumb).write_bytes(b"T" * 10)
+        paths.append(rel)
+        db.execute(
+            "INSERT INTO captures (ts, event_id, path, thumb_path, score, bbox, width, height,"
+            " bytes) VALUES (?, ?, ?, ?, 0.5, '[0.1, 0.2, 0.3, 0.4]', 640, 480, 110)",
+            (NOW + i, i, rel, thumb),
+        )
+    db.commit()
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 0
+    db.close()
+
+    s = CaptureStore(root, 10_000_000)
+    s.open()
+    caps = s.recent()
+    assert [c.id for c in caps] == [2, 1]
+    assert all(not c.analyzed and c.detections == () for c in caps)
+    assert caps[1].bbox == (0.1, 0.2, 0.3, 0.4) and caps[1].path == paths[0]
+    assert s.file_path(caps[1]).read_bytes() == b"P" * 100
+    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 1
+    assert s._conn().execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert [c.id for c in s.pending_analysis()] == [2, 1]
+    s.set_detections(1, [Det("bird", 14, 0.9)])
+    s.close()
+
+    s2 = CaptureStore(root, 10_000_000)  # reopening is a no-op
+    s2.open()
+    assert s2._conn().execute("PRAGMA user_version").fetchone()[0] == 1
+    assert s2.stats()["count"] == 2
+    assert s2.get(1).labels == ["bird"]
+    s2.close()
+
+
+def test_fresh_schema_matches_migrated(tmp_path: Path) -> None:
+    s = CaptureStore(tmp_path / "x", 1000)
+    s.open()
+    cols = {r[1] for r in s._conn().execute("PRAGMA table_info(captures)")}
+    assert "analyzed" in cols
+    idx = {r[1] for r in s._conn().execute("PRAGMA index_list(detections)")}
+    assert {"idx_detections_label", "idx_detections_capture"} <= idx
+    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 1
+    s.close()
+
+
+def test_set_detections_objects_dicts_and_replace(store: CaptureStore) -> None:
+    cap = _add(store)
+    assert store.get(cap.id).analyzed is False
+    store.set_detections(cap.id, [Det("bird", 14, 0.9), Det("cat", 15, 0.4)])
+    got = store.get(cap.id)
+    assert got.analyzed is True
+    assert [(d.label, d.score, d.box) for d in got.detections] == [
+        ("bird", 0.9, (0.1, 0.2, 0.3, 0.4)),
+        ("cat", 0.4, (0.1, 0.2, 0.3, 0.4)),
+    ]
+    store.set_detections(cap.id, [{"label": "dog", "score": 0.7, "box": (0, 0, 1, 1)}])
+    got = store.get(cap.id)
+    assert [d.label for d in got.detections] == ["dog"]
+    assert got.detections[0].box == (0.0, 0.0, 1.0, 1.0)
+    store.set_detections(cap.id, [])
+    got = store.get(cap.id)
+    assert got.analyzed is True and got.detections == ()
+    store.set_detections(9999, [Det("bird", 14, 0.9)])  # unknown id: no effect
+    assert _det_count(store) == 0
+    assert store.stats()["count"] == 1
+
+
+def test_to_dict_new_keys_and_labels_order(store: CaptureStore) -> None:
+    cap = _add(store)
+    assert cap.to_dict()["analyzed"] is False and cap.to_dict()["detections"] == []
+    store.set_detections(
+        cap.id,
+        [
+            Det("cat", 1, 0.5),
+            Det("bird", 2, 0.91234, (0.123456, 0.2, 0.3, 0.4)),
+            Det("cat", 1, 0.3),
+            Det("squirrel", 3, 0.2),
+        ],
+    )
+    got = store.get(cap.id)
+    assert got.labels == ["bird", "cat", "squirrel"]
+    d = got.to_dict()
+    assert d["analyzed"] is True
+    assert d["detections"][0] == {"label": "bird", "score": 0.912, "box": [0.1235, 0.2, 0.3, 0.4]}
+    assert len(d["detections"]) == 4
+
+
+def test_recent_label_filters_and_paging(store: CaptureStore) -> None:
+    caps = [_add(store, ts=NOW + i) for i in range(6)]
+    store.set_detections(caps[0].id, [Det("bird", 1, 0.9)])
+    store.set_detections(caps[1].id, [Det("cat", 2, 0.9)])
+    store.set_detections(caps[2].id, [Det("bird", 1, 0.8), Det("cat", 2, 0.7)])
+    store.set_detections(caps[3].id, [])
+    store.set_detections(caps[4].id, [Det("bird", 1, 0.6)])
+    ids = [c.id for c in caps]
+    assert [c.id for c in store.recent(label="bird")] == [ids[4], ids[2], ids[0]]
+    assert [c.id for c in store.recent(labels=["cat"])] == [ids[2], ids[1]]
+    assert [c.id for c in store.recent(labels=["cat", "bird"])] == [ids[4], ids[2], ids[1], ids[0]]
+    assert [c.id for c in store.recent(label="bird", labels=["cat"])] == [
+        ids[4],
+        ids[2],
+        ids[1],
+        ids[0],
+    ]
+    assert [c.id for c in store.recent(label="bird", limit=2)] == [ids[4], ids[2]]
+    assert [c.id for c in store.recent(label="bird", limit=2, before_id=ids[2])] == [ids[0]]
+    assert store.recent(label="nothing") == []
+    both = store.recent(label="bird")[1]
+    assert both.labels == ["bird", "cat"]  # detections loaded in full
+    assert len(store.recent(limit=100)) == 6
+
+
+def test_pending_analysis(store: CaptureStore) -> None:
+    caps = [_add(store, ts=NOW + i) for i in range(4)]
+    store.set_detections(caps[1].id, [])
+    assert [c.id for c in store.pending_analysis()] == [caps[3].id, caps[2].id, caps[0].id]
+    assert [c.id for c in store.pending_analysis(limit=1)] == [caps[3].id]
+
+
+def test_label_counts_and_stats(store: CaptureStore) -> None:
+    a, b, c = (_add(store, ts=NOW + i) for i in range(3))
+    store.set_detections(a.id, [Det("bird", 1, 0.9), Det("bird", 1, 0.5)])
+    store.set_detections(b.id, [Det("bird", 1, 0.9), Det("cat", 2, 0.5)])
+    assert store.label_counts() == {"bird": 2, "cat": 1}
+    st = store.stats()
+    assert st["analyzed"] == 2 and st["pending"] == 1 and st["labels"] == {"bird": 2, "cat": 1}
+    assert c.id in [x.id for x in store.pending_analysis()]
+
+
+def test_retention_prefers_analyzed_empty(tmp_path: Path) -> None:
+    s = CaptureStore(tmp_path, max_bytes=330)  # 110 bytes each
+    s.open()
+    bird_old = _add(s, ts=NOW)
+    s.set_detections(bird_old.id, [Det("bird", 1, 0.9)])
+    unseen = _add(s, ts=NOW + 1)
+    pending = _add(s, ts=NOW + 2)
+    empty_new = _add(s, ts=NOW + 3)  # exceeds limit; nothing analyzed yet -> oldest goes
+    assert s.get(bird_old.id) is None
+    s.set_detections(unseen.id, [])
+    s.set_detections(empty_new.id, [])
+    newest = _add(s, ts=NOW + 4)
+    assert s.get(unseen.id) is None  # oldest analyzed-empty goes first
+    assert s.get(pending.id) is not None and s.get(empty_new.id) is not None
+    assert s.get(newest.id) is not None
+    s.close()
+
+
+def test_retention_empty_newer_before_older_bird(tmp_path: Path) -> None:
+    s = CaptureStore(tmp_path, max_bytes=10_000)
+    s.open()
+    bird = _add(s, ts=NOW)
+    s.set_detections(bird.id, [Det("bird", 1, 0.9)])
+    empty = _add(s, ts=NOW + 5)
+    s.set_detections(empty.id, [])
+    plain = _add(s, ts=NOW + 6)
+    s._max_bytes = 220
+    assert s.enforce_retention() == 1
+    assert s.get(empty.id) is None
+    assert s.get(bird.id) is not None and s.get(plain.id) is not None
+    s.close()
+
+
+def test_cascade_delete_removes_detections(tmp_path: Path) -> None:
+    s = CaptureStore(tmp_path, max_bytes=250)
+    s.open()
+    a = _add(s, ts=NOW)
+    s.set_detections(a.id, [Det("bird", 1, 0.9), Det("cat", 2, 0.5)])
+    assert _det_count(s) == 2
+    _add(s, ts=NOW + 1)
+    _add(s, ts=NOW + 2)
+    assert s.get(a.id) is None
+    assert _det_count(s) == 0
+    s.close()
+
+
+def test_concurrent_set_detections_and_add(store: CaptureStore) -> None:
+    errors: list[BaseException] = []
+    first = _add(store)
+    done = threading.Event()
+
+    def adder() -> None:
+        try:
+            for i in range(60):
+                _add(store, ts=NOW + 1 + i, event_id=2)
+        except BaseException as exc:
+            errors.append(exc)
+        finally:
+            done.set()
+
+    def detector() -> None:
+        try:
+            while not done.is_set():
+                for cap in store.pending_analysis(20):
+                    store.set_detections(cap.id, [Det("bird", 1, 0.5)])
+                store.set_detections(first.id, [Det("cat", 2, 0.5)])
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=adder), threading.Thread(target=detector)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    for cap in store.pending_analysis(1000):
+        store.set_detections(cap.id, [Det("bird", 1, 0.5)])
+    assert store.stats()["count"] == 61
+    assert store.stats()["pending"] == 0
+    assert store.label_counts()["bird"] == 60

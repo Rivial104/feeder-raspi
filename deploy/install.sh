@@ -111,6 +111,27 @@ tar -C "$REPO_DIR" --exclude=.git --exclude=.venv --exclude=build --exclude='*.e
 "$VENV_DIR/bin/python" -m pip install --quiet --force-reinstall --no-deps "$BUILD_DIR"
 "$VENV_DIR/bin/python" -c "import feeder, fastapi"
 echo "    feeder and fastapi import OK"
+
+# Object detector runtime. numpy is pinned to the apt version: a pip numpy in the venv would
+# shadow the one Picamera2 and simplejpeg were built against. Optional: failure only warns.
+SYS_NUMPY=$(python3 -c 'import numpy; print(numpy.__version__)' 2>/dev/null || true)
+CONSTRAINTS=$BUILD_DIR/constraints.txt
+if [[ -n $SYS_NUMPY ]]; then
+    echo "numpy==$SYS_NUMPY" >"$CONSTRAINTS"
+else
+    : >"$CONSTRAINTS"
+fi
+if "$VENV_DIR/bin/python" -m pip install --quiet --upgrade -c "$CONSTRAINTS" "onnxruntime>=1.17"; then
+    echo "    onnxruntime installed (numpy kept at ${SYS_NUMPY:-venv default})"
+else
+    warn "onnxruntime could not be installed: the bird detector stays off (photos are still saved)"
+fi
+
+# Model directory for the detector (the model itself: tools/export_yolo.sh on a PC).
+install -d -o "$APP_USER" -g "$APP_USER" -m 0755 "$APP_HOME" "$APP_HOME/models"
+if [[ ! -f $APP_HOME/models/yolo11n.onnx ]]; then
+    warn "no detector model at $APP_HOME/models/yolo11n.onnx: photos are saved but not tagged. Create it on a PC with tools/export_yolo.sh and copy it here."
+fi
 if ! "$VENV_DIR/bin/python" -c "import picamera2, numpy, simplejpeg" 2>/dev/null; then
     warn "cannot import picamera2/numpy/simplejpeg in the venv (camera will not work). Try: sudo apt install python3-picamera2 and re-run with --recreate-venv"
 fi

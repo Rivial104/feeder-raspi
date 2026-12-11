@@ -108,3 +108,71 @@ async def test_output_serialises(rig, service):
     data = json.loads(json.dumps(out.to_dict()))
     assert data["lines"][0]["level"] == "warn"
     assert any("spans" in line for line in data["lines"])
+
+
+def tag(service, tags):
+    for cid, dets in tags.items():
+        service.store.set_detections(
+            cid, [{"label": lb, "score": sc, "box": [0.1, 0.1, 0.5, 0.5]} for lb, sc in dets]
+        )
+
+
+class FakeTagger:
+    def __init__(self, **stats):
+        self._stats = stats
+
+    def stats(self):
+        return {"enabled": True, **self._stats}
+
+
+async def test_detector_disabled_and_no_seen(rig, service):
+    out = await console_for(rig, service).execute("captures", "t")
+    assert "detector            disabled" in out.text
+    assert "seen" not in out.text
+
+
+async def test_detector_ready_and_seen(rig, service):
+    service.tagger = FakeTagger(ready=True, error=None, tagged=12, avg_ms=45.5, queue=2)
+    tag(service, {7: [("bird", 0.9)], 6: [("bird", 0.8)], 5: [("cat", 0.7)], 4: [("bird", 0.6)]})
+    out = await console_for(rig, service).execute("captures", "t")
+    assert "ready, 12 tagged, 45.5 ms avg, queue 2" in out.text
+    assert "bird 3 · cat 1" in out.text
+
+
+async def test_detector_error_warns(rig, service):
+    service.tagger = FakeTagger(ready=False, error="model missing", tagged=0, avg_ms=0, queue=0)
+    out = await console_for(rig, service).execute("captures", "t")
+    line = next(ln for ln in out.lines if ln.text.startswith("detector"))
+    assert line.level is Level.WARN
+    assert "error: model missing" in line.text
+
+
+async def test_birds_listing(rig, service):
+    tag(service, {7: [("bird", 0.87), ("bird", 0.5)], 5: [("bird", 0.6)], 3: [("cat", 0.9)]})
+    out = await console_for(rig, service).execute("captures birds", "t")
+    assert [ln.text for ln in out.lines][0].endswith("event 7  bird 87%  (+1 more)")
+    assert out.lines[1].text.endswith("event 5  bird 60%")
+    assert len(out.lines) == 2
+
+
+async def test_birds_limit_and_default(rig, service):
+    tag(service, {i: [("bird", 0.5)] for i in range(1, 8)})
+    console = console_for(rig, service)
+    assert len((await console.execute("captures birds", "t")).lines) == 5
+    assert len((await console.execute("captures birds 2", "t")).lines) == 2
+    assert len((await console.execute("captures birds 50", "t")).lines) == 7
+
+
+async def test_birds_none_and_disabled(rig, service):
+    assert (await console_for(rig, service).execute("captures birds", "t")).text == (
+        "no bird photos yet"
+    )
+    assert (await console_for(rig).execute("captures birds", "t")).text == "captures are disabled"
+
+
+@pytest.mark.parametrize(
+    "line", ["captures birds 0", "captures birds 51", "captures birds x", "captures birds 1 2"]
+)
+async def test_birds_usage_errors(rig, service, line):
+    out = await console_for(rig, service).execute(line, "t")
+    assert out.lines[0].level is Level.ERROR

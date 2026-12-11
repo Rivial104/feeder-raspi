@@ -170,6 +170,25 @@ w `/etc/feeder/feeder.toml` (opis w `config/feeder.example.toml`).
 Za dużo fałszywych alarmów: zwiększ `min_area` (np. `0.01`); ptaki nie łapane: zmniejsz (np. `0.003`).
 Wstrzymanie bez restartu: `captures pause` / `captures resume`.
 
+### Detektor ptaków (etap 10.2)
+
+Model eksportuje się raz, **na PC** (potrzebny Python 3 i ok. 1 GB miejsca na chwilę):
+
+```bash
+cd ~/repos/feeder/feeder-raspi        # repo na PC
+tools/export_yolo.sh                  # na końcu wypisze polecenia scp/ssh; wykonaj je
+```
+
+Na Raspi: `cd ~/repos/feeder-raspi && git pull && sudo ./deploy/install.sh`, potem
+`sudo systemctl restart feeder`.
+
+| # | Co zrobić | Czego się spodziewać |
+|---|---|---|
+| 25 | `captures` | linia `detector`: `ready`, model `onnx:yolo11n.onnx`, czas tagowania (ms) |
+| 26 | stare zdjęcia | przy starcie tagowane w tle; w `captures` liczba `pending` spada do 0 |
+| 27 | przycisk **Birds** pod obrazem | zdjęcia z ptakami, zielone ramki z pewnością („bird 87%”) |
+| 28 | dzień pracy | **[odeślij]** `captures`: ile zdjęć z ptakami, ile bez niczego, czas tagowania; czy ramki trafiają w ptaki |
+
 ## 8. Tailscale
 
 ```bash
@@ -215,5 +234,5 @@ STM i `sudo systemctl start feeder`.
 - wyjście komend `link` i `camera` po kilku minutach pracy,
 - wszystkie linie `WARNING` / `ERROR` z `journalctl -u feeder`,
 - punkt 14 (kolory) i 17 (CPU, temperatura),
-- punkt 24 (zdjęcia: ptaki vs fałszywe alarmy),
+- punkt 24 (zdjęcia: ptaki vs fałszywe alarmy) i 28 (detektor),
 - wszystko, co zachowało się inaczej niż w tabelach.

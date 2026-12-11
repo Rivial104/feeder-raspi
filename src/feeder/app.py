@@ -39,6 +39,7 @@ class Application:
         self.camera: Any = None  # CameraService
         self.preview: Any = None  # MjpegPreview
         self.captures: Any = None  # CaptureService, None when [capture] enabled = false
+        self.tagger: Any = None  # TaggingService, None when disabled
         self._log_handler: logging.Handler | None = None
         self._services: list[Service] = services if services is not None else self._build()
         self._started: list[Service] = []
@@ -70,7 +71,8 @@ class Application:
         self.captures = capture
         self.console = Console(self.service, camera=camera, preview=preview, captures=capture)
         web = self._build_web()
-        optional = [capture] if capture is not None else []
+        # the capture service opens the store, so the tagger starts after it and stops before it
+        optional = [s for s in (capture, self.tagger) if s is not None]
         return [reconciler, state, link, preview, *optional, camera, web]
 
     def _build_capture(self, hub: Any) -> Any:
@@ -91,9 +93,39 @@ class Application:
             max_area=c.max_area,
             confirm_frames=c.confirm_frames,
         )
-        service = CaptureService(store, detector, c, events=self.event_log)
+        tagger = self._build_tagger(store)
+        service = CaptureService(
+            store,
+            detector,
+            c,
+            events=self.event_log,
+            on_saved=tagger.submit if tagger is not None else None,
+        )
+        service.tagger = tagger
+        self.tagger = tagger
         hub.add_sink(service)
         return service
+
+    def _build_tagger(self, store: Any) -> Any:
+        d = self.settings.detector
+        if not d.enabled:
+            return None
+        from feeder.vision.tagger import TaggingService
+
+        model = Path(d.model)
+        if not model.is_absolute():
+            model = self.settings.storage.data_dir / model
+
+        def make_detector() -> Any:
+            if d.backend == "fake":
+                from feeder.vision.detector import FakeDetector
+
+                return FakeDetector()
+            from feeder.vision.detector import OnnxYoloDetector
+
+            return OnnxYoloDetector(model, confidence=d.confidence, threads=d.threads)
+
+        return TaggingService(store, make_detector, events=self.event_log, backlog=d.backlog)
 
     def _build_camera(self) -> tuple[Any, Any]:
         from feeder.camera.hub import FrameHub

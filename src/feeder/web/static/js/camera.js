@@ -79,12 +79,16 @@ export class CameraView {
     this.fsBtn.addEventListener("click", () => this._toggleFullscreen());
     this.galleryBtn = el("button", "btn", "Captures");
     this.galleryBtn.type = "button";
-    this.galleryBtn.addEventListener("click", () => this._onGallery && this._onGallery());
+    this.galleryBtn.addEventListener("click", () => this._onGallery && this._onGallery("all"));
     this.galleryBtn.hidden = !onGallery;
+    this.birdsBtn = el("button", "btn", "Birds");
+    this.birdsBtn.type = "button";
+    this.birdsBtn.addEventListener("click", () => this._onGallery && this._onGallery("birds"));
+    this.birdsBtn.hidden = !onGallery;
     this.info = el("span", "info muted");
     this.msg = el("span", "msg lvl-error");
     this.msg.hidden = true;
-    this.toolbar.append(this.snapBtn, this.fsBtn, this.galleryBtn, this.msg, this.info);
+    this.toolbar.append(this.snapBtn, this.fsBtn, this.galleryBtn, this.birdsBtn, this.msg, this.info);
 
     this.root.append(this.frame, this.toolbar);
 

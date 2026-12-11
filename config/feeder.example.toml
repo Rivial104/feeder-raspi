@@ -33,6 +33,12 @@ capture_interval_s = 2.0    # najwyżej jedno zdjęcie na tyle sekund w trakcie 
 max_per_event = 10
 min_area = 0.005            # jaka część obrazu musi się zmienić (czułość)
 
+[detector]                  # rozpoznawanie ptaków/zwierząt na zdjęciach (etap 10.2)
+enabled = true
+model = "models/yolo11n.onnx"  # względem storage.data_dir; eksport: tools/export_yolo.sh
+confidence = 0.35           # minimalna pewność wykrycia
+threads = 2
+
 [vision]                    # (później)
 enabled = false
 mode = "local"              # local | remote

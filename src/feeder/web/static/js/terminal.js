@@ -280,6 +280,8 @@ export class Terminal {
     this._append(echo);
     if (!line) return;
     this._remember(line);
+    // After adding the line: ArrowUp must start from the line just run, not the one before it.
+    this.histIndex = this.history.length;
 
     this.busy++;
     this.root.classList.add("busy");

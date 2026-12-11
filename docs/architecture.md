@@ -758,6 +758,25 @@ Pierwszy krok działa bez modelu: `CaptureService` (wątek, odbiorca klatek z `F
 
 Konfiguracja w sekcji `[capture]` (domyślnie włączona). Zebrane zdjęcia to zbiór do kroków 10.2–10.3.
 
+### 12.0b Krok 10.2: rozpoznawanie, co jest na zdjęciu (zrobione)
+
+- **Model:** YOLO11n (Ultralytics, AGPL-3.0, wytrenowany na COCO: `bird`, `cat`, `dog`, ...),
+  wyeksportowany do ONNX na PC skryptem [tools/export_yolo.sh](../tools/export_yolo.sh) i skopiowany
+  do `/var/lib/feeder/models/yolo11n.onnx`; na Raspi działa przez `onnxruntime` na CPU.
+- **`TaggingService`:** osobny wątek; każde zapisane zdjęcie trafia do kolejki, zdjęcia sprzed
+  instalacji modelu są tagowane przy starcie (najnowsze najpierw). JPEG jest dekodowany od razu
+  w mniejszej skali (libjpeg-turbo), wynik (etykieta, pewność, ramka) idzie do tabeli
+  `detections` w `captures.db`. Pierwszy ptak/zwierzę w zdarzeniu daje wpis w logu
+  (`motion event 12: bird (87%)`). Brak modelu lub `onnxruntime` wyłącza tylko tagowanie.
+- **Retencja:** przy przekroczeniu limitu najpierw kasowane są zdjęcia, na których detektor nic
+  nie znalazł, dopiero potem najstarsze.
+- **UI:** przyciski **Captures** i **Birds** pod obrazem; w galerii filtry All / Animals / Birds,
+  ramki z etykietą na miniaturach i na pełnym zdjęciu. Terminal: `captures`, `captures birds`.
+- **Konfiguracja:** sekcja `[detector]` (`model`, `confidence`, `threads`); `--check` sprawdza
+  model i `onnxruntime`. `install.sh` instaluje `onnxruntime` z numpy przypiętym do wersji z apt.
+- Migracja bazy: istniejące `captures.db` dostają kolumnę `analyzed` i tabelę `detections`
+  (`PRAGMA user_version` = 1) bez utraty zdjęć.
+
 ### 12.1 Pipeline
 
 ```mermaid
@@ -801,7 +820,7 @@ Ten sam kod `vision/pipeline.py` działa w obu trybach; różni się tylko źró
 Każdy etap kończy się działającym, przetestowanym kodem.
 
 **Stan (2026-12-11):** etapy 0–9 zrobione i sprawdzone na sprzęcie (Pi 5, STM32, kamera ov5647,
-dostęp z telefonu przez Tailscale). Etap 10: krok 10.1 (zbieranie zdjęć przy ruchu) zrobiony, dalej 10.2–10.4. Drobne otwarte sprawy:
+dostęp z telefonu przez Tailscale). Etap 10: kroki 10.1 (zdjęcia przy ruchu) i 10.2 (detektor ptaków/zwierząt) zrobione, dalej 10.3–10.4. Drobne otwarte sprawy:
 czujniki wysyłają na razie surowe ADC (kalibracja do mm po stronie firmware). Sprawdzone na
 sprzęcie: limit 3 porcji w kolejce obejmuje porcję w trakcie (czwarty `CMD_SPIN` dostaje NACK 3).
 
@@ -817,7 +836,7 @@ sprzęcie: limit 3 porcji w kolejce obejmuje porcję w trakcie (czwarty `CMD_SPI
 | 7 | Frontend | układ z §7, `ws.js`, `status.js`, `terminal.js`, `camera.js`, wersja mobilna | pełna obsługa w trybie `--sim` z PC |
 | 8 | Raspi i sprzęt | konfiguracja z §10, `SerialTransport`, unit systemd, test z prawdziwym STM | lista kontrolna niżej |
 | 9 | Tailscale | `tailscale serve`, zapis `actor` w zdarzeniach, ACL | strona działa z telefonu poza domem, w logu widać login |
-| 10 | Analiza obrazu | §12: 10.1 zbieranie zdjęć przy ruchu (**zrobione**), 10.2 detektor ptaków, 10.3 klasyfikator gatunków, 10.4 statystyki w UI | 10.1: zdjęcia ptaków zbierają się same, galeria na stronie |
+| 10 | Analiza obrazu | §12: 10.1 zbieranie zdjęć przy ruchu (**zrobione**), 10.2 detektor ptaków (**zrobione**), 10.3 klasyfikator gatunków, 10.4 statystyki w UI | 10.2: galeria Birds z ramkami ptaków |
 
 Lista kontrolna etapu 8 (sprzęt):
 - `link` pokazuje STATUS co 1 s, zero błędów CRC przez 10 minut;
