@@ -47,7 +47,7 @@ class ClientSession:
             await self._send(
                 {
                     "type": "hello",
-                    "state": self._ctx.service.state(),
+                    "state": self._ctx.state(),
                     "events": [e.to_dict() for e in self._ctx.service.recent_events(HELLO_EVENTS)],
                     "commands": self._ctx.console.completions(),
                 }
@@ -76,7 +76,7 @@ class ClientSession:
             if event.topic == Topic.LOG:
                 await self._send({"type": "event", "data": event.payload.to_dict()})
             elif event.topic in STATE_TOPICS:
-                await self._send({"type": "state", "data": self._ctx.service.state()})
+                await self._send({"type": "state", "data": self._ctx.state()})
 
     async def _receive(self) -> None:
         while True:

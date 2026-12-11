@@ -701,7 +701,7 @@ Ustawienia są ładowane przez `tomllib` (w bibliotece standardowej) do `datacla
    Pi 5 ma wbudowany zegar RTC. Z bateryjką w złączu BAT czas przetrwa restart bez internetu; aplikacja i tak czeka z `TIME_SYNC` na synchronizację NTP.
 4. **Chłodzenie:** Active Cooler albo obudowa z wentylatorem. Kamera 24/7 i (później) analiza obrazu trzymają CPU pod stałym obciążeniem.
 5. **Dysk:** zdjęcia, wycinki ptaków i ewentualne nagrania zapisuj na SSD (NVMe przez nakładkę M.2), nie na kartę SD, która zużywa się przy ciągłym zapisie.
-6. **Aplikacja:** użytkownik systemowy `feeder` w grupach `dialout` i `video`, kod w `/opt/feeder`, venv tworzony z `--system-site-packages` (Picamera2 jest instalowane z apt, nie z pip).
+6. **Aplikacja:** użytkownik systemowy `feeder` w grupach `dialout` i `video`, kod w `/opt/feeder`, venv tworzony z `--system-site-packages` (Picamera2, numpy i simplejpeg są z apt, nie z pip), instalacja `pip install -e .` **bez** grup `[dev]`/`[camera]`, żeby pip nie podmienił numpy, pod które zbudowana jest Picamera2. Szczegółowa procedura testu na sprzęcie: [hardware-test.md](hardware-test.md).
 7. **systemd** (`deploy/feeder.service`):
    ```ini
    [Unit]

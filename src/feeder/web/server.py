@@ -8,6 +8,7 @@ import logging
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import uvicorn
 from fastapi import FastAPI
@@ -20,6 +21,10 @@ from feeder.core.eventlog import EventLog
 from feeder.core.events import EventBus
 from feeder.core.lifecycle import Service
 from feeder.domain.service import FeederService
+
+if TYPE_CHECKING:
+    from feeder.camera.preview import MjpegPreview
+    from feeder.camera.service import CameraService
 
 log = logging.getLogger(__name__)
 
@@ -38,6 +43,21 @@ class WebContext:
     # Only true when the server listens on localhost behind `tailscale serve`:
     # otherwise anyone could send the header.
     trust_identity_headers: bool = True
+    camera: CameraService | None = None
+    preview: MjpegPreview | None = None
+
+    def state(self) -> dict[str, Any]:
+        """Feeder state plus camera status: what GET /api/state and WebSocket send."""
+        return {**self.service.state(), "camera": camera_stats(self.camera, self.preview)}
+
+
+def camera_stats(camera: CameraService | None, preview: MjpegPreview | None) -> dict[str, Any]:
+    if camera is None:
+        return {"enabled": False}
+    stats = {"enabled": True, **camera.stats()}
+    if preview is not None:
+        stats.update(preview.stats())
+    return stats
 
 
 def get_context(conn: HTTPConnection) -> WebContext:
@@ -54,7 +74,7 @@ def get_actor(conn: HTTPConnection) -> str | None:
 
 
 def create_app(ctx: WebContext) -> FastAPI:
-    from feeder.web import api, ws
+    from feeder.web import api, stream, ws
 
     app = FastAPI(
         title="Feeder",
@@ -65,6 +85,7 @@ def create_app(ctx: WebContext) -> FastAPI:
     app.state.ctx = ctx
     app.include_router(api.router, prefix="/api")
     app.include_router(ws.router)
+    app.include_router(stream.router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/", include_in_schema=False)

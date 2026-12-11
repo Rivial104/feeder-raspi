@@ -12,6 +12,8 @@ from feeder.link.stm_link import CommandResult, Outcome
 from feeder.protocol.messages import NackCode
 
 if TYPE_CHECKING:
+    from feeder.camera.preview import MjpegPreview
+    from feeder.camera.service import CameraService
     from feeder.console.console import Console
     from feeder.domain.service import FeederService
 
@@ -79,6 +81,8 @@ class CommandContext:
     service: FeederService
     console: Console
     actor: str | None = None
+    camera: CameraService | None = None
+    preview: MjpegPreview | None = None
 
 
 class ConsoleCommand(ABC):

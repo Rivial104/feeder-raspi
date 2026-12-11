@@ -6,6 +6,7 @@ from feeder.console.base import ConsoleCommand
 
 
 def default_commands() -> list[ConsoleCommand]:
+    from feeder.console.commands.camera import CameraCommand
     from feeder.console.commands.clear import ClearCommand
     from feeder.console.commands.cmd import CmdCommand
     from feeder.console.commands.config import ConfigCommand
@@ -20,6 +21,7 @@ def default_commands() -> list[ConsoleCommand]:
         CmdCommand(),
         ConfigCommand(),
         LinkCommand(),
+        CameraCommand(),
         LogCommand(),
         ClearCommand(),
     ]

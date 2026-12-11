@@ -36,7 +36,7 @@ def _result_response(result: CommandResult) -> JSONResponse:
 @router.get("/state")
 async def get_state(request: Request) -> dict[str, Any]:
     """Full state snapshot."""
-    return get_context(request).service.state()
+    return get_context(request).state()
 
 
 @router.get("/config")

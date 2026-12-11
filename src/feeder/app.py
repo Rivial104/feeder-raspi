@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import TYPE_CHECKING, Any
 
 from feeder.console.console import Console
 from feeder.core.eventlog import EventLog
@@ -18,6 +19,9 @@ from feeder.link.stm_link import StmLink
 from feeder.link.transport import Transport
 from feeder.settings import Settings
 
+if TYPE_CHECKING:
+    from feeder.camera.base import Camera
+
 log = logging.getLogger(__name__)
 
 
@@ -31,6 +35,8 @@ class Application:
         self.link: StmLink | None = None
         self.service: FeederService | None = None
         self.console: Console | None = None
+        self.camera: Any = None  # CameraService
+        self.preview: Any = None  # MjpegPreview
         self._log_handler: logging.Handler | None = None
         self._services: list[Service] = services if services is not None else self._build()
         self._started: list[Service] = []
@@ -38,7 +44,7 @@ class Application:
 
     def _build(self) -> list[Service]:
         # start() goes top to bottom, stop() bottom to top: subscribers start before the
-        # link produces the first STATUS; the web server starts last. Camera: stage 6.
+        # link produces the first STATUS; the web server starts last.
         settings = self.settings
         s = settings.serial
         link = StmLink(
@@ -56,9 +62,31 @@ class Application:
         state = FeederState(self.bus, link, store, reconciler, clock, self.event_log)
         self.link = link
         self.service = FeederService(link, store, reconciler, state, clock, self.event_log)
-        self.console = Console(self.service)
+        camera, preview = self._build_camera()
+        self.camera, self.preview = camera, preview
+        self.console = Console(self.service, camera=camera, preview=preview)
         web = self._build_web()
-        return [reconciler, state, link, web]
+        return [reconciler, state, link, preview, camera, web]
+
+    def _build_camera(self) -> tuple[Any, Any]:
+        from feeder.camera.hub import FrameHub
+        from feeder.camera.preview import MjpegPreview
+        from feeder.camera.service import CameraService
+
+        c = self.settings.camera
+        camera: Camera
+        if c.backend == "fake":
+            from feeder.camera.fake_camera import FakeCamera
+
+            camera = FakeCamera(c.main_size, c.lores_size, c.fps)
+        else:
+            from feeder.camera.picamera2_camera import Picamera2Camera
+
+            camera = Picamera2Camera(c.main_size, c.lores_size, c.fps, focus=c.focus)
+        hub = FrameHub()
+        preview = MjpegPreview(fps=c.preview_fps, quality=c.jpeg_quality)
+        hub.add_sink(preview)
+        return CameraService(camera, hub, backend=c.backend), preview
 
     def _build_web(self) -> Service:
         from feeder.web.server import WebContext, WebServer, create_app
@@ -72,6 +100,8 @@ class Application:
             # Tailscale identity headers can be trusted only behind `tailscale serve`,
             # i.e. when nothing but localhost can reach the server.
             trust_identity_headers=host in ("127.0.0.1", "localhost", "::1"),
+            camera=self.camera,
+            preview=self.preview,
         )
         return WebServer(create_app(ctx), host, port)
 

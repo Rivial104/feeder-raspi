@@ -34,6 +34,7 @@ class CameraSettings:
     lores_size: tuple[int, int] = (640, 360)
     preview_fps: int = 10
     jpeg_quality: int = 75
+    focus: str = "auto"  # "auto" (continuous AF) or lens position in dioptres, e.g. "2.5"
 
 
 @dataclass(frozen=True)

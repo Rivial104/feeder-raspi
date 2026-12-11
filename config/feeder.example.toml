@@ -15,6 +15,7 @@ main_size = [1920, 1080]    # analiza, zdjęcia
 lores_size = [640, 360]     # podgląd, detekcja ruchu
 preview_fps = 10
 jpeg_quality = 75
+focus = "auto"              # "auto" (ciągły AF) albo pozycja soczewki w dioptriach, np. "2.5"
 
 [web]
 host = "127.0.0.1"

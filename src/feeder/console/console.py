@@ -6,6 +6,7 @@ import difflib
 import logging
 import shlex
 from collections.abc import Iterable
+from typing import Any
 
 from feeder.console.base import CommandContext, ConsoleCommand, ConsoleOutput, UsageError
 from feeder.domain.config_store import ConfigError
@@ -20,9 +21,16 @@ USER_ERRORS = (ConfigError, CommandValidationError, GuardWindowError, ClockNotSy
 
 class Console:
     def __init__(
-        self, service: FeederService, commands: Iterable[ConsoleCommand] | None = None
+        self,
+        service: FeederService,
+        commands: Iterable[ConsoleCommand] | None = None,
+        *,
+        camera: Any = None,  # CameraService | None
+        preview: Any = None,  # MjpegPreview | None
     ) -> None:
         self.service = service
+        self.camera = camera
+        self.preview = preview
         self._commands: dict[str, ConsoleCommand] = {}
         self._aliases: dict[str, str] = {}
         if commands is None:
@@ -64,7 +72,13 @@ class Console:
         command = self.get(name)
         if command is None:
             return self._unknown(name)
-        ctx = CommandContext(service=self.service, console=self, actor=actor)
+        ctx = CommandContext(
+            service=self.service,
+            console=self,
+            actor=actor,
+            camera=self.camera,
+            preview=self.preview,
+        )
         try:
             return await command.execute(args, ctx)
         except UsageError as exc:

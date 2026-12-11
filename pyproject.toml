@@ -14,7 +14,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# On the Raspberry Pi these come from apt together with Picamera2 (python3-picamera2):
+# do not pip-install them there, a different numpy can break the apt-built Picamera2.
+camera = [
+    "numpy>=1.24",
+    "simplejpeg>=1.7",
+]
 dev = [
+    "feeder[camera]",
     "pytest>=8",
     "pytest-asyncio>=0.23",
     "httpx>=0.27",
