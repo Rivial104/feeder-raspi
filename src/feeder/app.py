@@ -73,7 +73,9 @@ class Application:
         web = self._build_web()
         # the capture service opens the store, so the tagger starts after it and stops before it
         optional = [s for s in (capture, self.tagger) if s is not None]
-        return [reconciler, state, link, preview, *optional, camera, web]
+        from feeder.core.watchdog import LoopWatchdog
+
+        return [LoopWatchdog(), reconciler, state, link, preview, *optional, camera, web]
 
     def _build_capture(self, hub: Any) -> Any:
         c = self.settings.capture

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import faulthandler
 import signal
 import sys
 from pathlib import Path
@@ -36,9 +37,20 @@ async def _run(app: Application) -> None:
     await app.run()
 
 
+def install_crash_handlers() -> None:
+    """Stacks of all threads in the log on a hard crash, and on demand with SIGUSR1:
+    sudo systemctl kill -s SIGUSR1 feeder; journalctl -u feeder -n 100"""
+    try:
+        faulthandler.enable(all_threads=True)
+        faulthandler.register(signal.SIGUSR1, all_threads=True)
+    except (AttributeError, OSError, ValueError):  # stderr without a file descriptor (tests)
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     setup_logging(args.log_level)
+    install_crash_handlers()
     try:
         settings = Settings.load(args.config, simulate=args.sim)
     except SettingsError as exc:
