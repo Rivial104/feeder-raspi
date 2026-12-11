@@ -3,47 +3,32 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Feeder</title>
-<style>
-  body { font: 14px/1.4 ui-monospace, monospace; margin: 1rem; background: #111; color: #ddd; }
-  pre { background: #1b1b1b; padding: .5rem; overflow: auto; }
-  #term { height: 16rem; }
-  .ok { color: #6c6; } .warn { color: #db5; } .error { color: #e66; }
-  input { width: 100%; font: inherit; background: #1b1b1b; color: inherit; border: 1px solid #333; }
-</style>
+<link rel="stylesheet" href="/static/css/app.css">
+<link rel="stylesheet" href="/static/css/camera.css">
+<link rel="stylesheet" href="/static/css/status.css">
+<link rel="stylesheet" href="/static/css/terminal.css">
+<script type="module" src="/static/js/main.js"></script>
 </head>
 <body>
-<!-- Stage 5 skeleton: the full UI (camera, status panel, terminal) comes in stage 7. -->
-<h1>Feeder</h1>
-<pre id="state">connecting...</pre>
-<pre id="term"></pre>
-<input id="line" placeholder="feeder> (try: help)" autocomplete="off">
-<script>
-  const term = document.getElementById("term");
-  const print = (text, level = "info") => {
-    const span = document.createElement("div");
-    span.className = level; span.textContent = text; term.append(span);
-    term.scrollTop = term.scrollHeight;
-  };
-  let id = 0;
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-  ws.onmessage = (msg) => {
-    const m = JSON.parse(msg.data);
-    if (m.type === "hello" || m.type === "state")
-      document.getElementById("state").textContent = JSON.stringify(m.state || m.data, null, 2);
-    if (m.type === "event") print(`${m.data.ts.slice(11, 19)} ${m.data.source}: ${m.data.message}`, m.data.level);
-    if (m.type === "console") {
-      if (m.clear) term.textContent = "";
-      m.lines.forEach((l) => print(l.text, l.level));
-    }
-  };
-  ws.onclose = () => print("disconnected", "error");
-  document.getElementById("line").addEventListener("keydown", (e) => {
-    if (e.key !== "Enter") return;
-    print(`feeder> ${e.target.value}`);
-    ws.send(JSON.stringify({ type: "console", id: ++id, line: e.target.value }));
-    e.target.value = "";
-  });
-</script>
+<header class="topbar">
+  <div class="brand">Feeder</div>
+  <div class="conn" id="conn" data-state="connecting">
+    <span class="dot" aria-hidden="true"></span><span id="conn-text">connecting</span>
+  </div>
+  <div class="clocks" id="clocks">STM --:--:-- · Pi --:--:--</div>
+</header>
+
+<main class="layout">
+  <!-- CameraView renders here (js/camera.js) -->
+  <section class="panel camera" id="camera" aria-label="Camera"></section>
+  <!-- StatusPanel renders here (js/status.js) -->
+  <aside class="panel status" id="status" aria-label="Status"></aside>
+  <!-- Terminal renders here (js/terminal.js) -->
+  <section class="panel terminal" id="terminal" aria-label="Terminal"></section>
+</main>
+
+<noscript>This page needs JavaScript.</noscript>
 </body>
 </html>

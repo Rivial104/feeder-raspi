@@ -1,0 +1,95 @@
+/* Theme and page layout. Components have their own files: camera.css, status.css, terminal.css */
+:root {
+  --bg: #0e1113;
+  --panel: #161a1e;
+  --panel-2: #1c2126;
+  --border: #272d34;
+  --text: #d9dee3;
+  --muted: #8a949e;
+  --accent: #58a6ff;
+  --ok: #3fb950;
+  --warn: #d29922;
+  --error: #f85149;
+  --radius: 8px;
+  --gap: 8px;
+  --topbar-h: 44px;
+  --terminal-h: 32vh;
+  --status-w: 320px;
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 14px/1.4 var(--font-ui); }
+button { font: inherit; }
+
+/* ---- top bar ---- */
+.topbar {
+  height: var(--topbar-h);
+  display: flex; align-items: center; gap: 16px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+.brand { font-weight: 600; letter-spacing: .02em; }
+.conn { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.conn .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.conn[data-state="open"] .dot { background: var(--ok); }
+.conn[data-state="stale"] .dot { background: var(--warn); }
+.conn[data-state="closed"] .dot { background: var(--error); }
+.conn[data-state="connecting"] .dot { background: var(--warn); }
+.clocks { margin-left: auto; color: var(--muted); font-family: var(--font-mono); font-size: 13px; }
+.clocks .warn { color: var(--warn); }
+
+/* ---- layout: camera in the centre, status on the right, terminal at the bottom ---- */
+.layout {
+  height: calc(100vh - var(--topbar-h));
+  display: grid;
+  gap: var(--gap);
+  padding: var(--gap);
+  grid-template-columns: minmax(0, 1fr) var(--status-w);
+  grid-template-rows: minmax(0, 1fr) var(--terminal-h);
+  grid-template-areas:
+    "camera status"
+    "terminal terminal";
+}
+.layout:has(.terminal.collapsed) { grid-template-rows: minmax(0, 1fr) auto; }
+.camera { grid-area: camera; }
+.status { grid-area: status; }
+.terminal { grid-area: terminal; }
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* phones and narrow windows: camera, then status, then terminal */
+@media (max-width: 900px) {
+  .layout {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto 60vh;
+    grid-template-areas: "camera" "status" "terminal";
+  }
+  .layout:has(.terminal.collapsed) { grid-template-rows: auto auto auto; }
+  .clocks { font-size: 12px; }
+}
+
+/* shared small elements */
+.btn {
+  background: var(--panel-2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 6px;
+  padding: 6px 12px; cursor: pointer;
+}
+.btn:hover { border-color: var(--accent); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.btn.primary { background: #1f6f3a; border-color: #2c8a4b; }
+.btn.danger { background: #6e1f1f; border-color: #8c2a2a; }
+.muted { color: var(--muted); }
+.lvl-ok { color: var(--ok); }
+.lvl-warn { color: var(--warn); }
+.lvl-error { color: var(--error); }

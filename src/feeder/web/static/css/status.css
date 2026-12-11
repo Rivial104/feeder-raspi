@@ -1,0 +1,56 @@
+.status {
+  display: flex; flex-direction: column; min-height: 0;
+  overflow-y: auto; overflow-x: hidden;
+  padding: 10px 12px;
+  gap: 12px;
+}
+.status .sec { display: flex; flex-direction: column; gap: 6px; flex: none; }
+.status .sec-title {
+  margin: 0; font-size: 11px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
+}
+.status .badge {
+  text-align: center; font-weight: 700; font-size: 20px; letter-spacing: .06em;
+  padding: 10px 8px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--panel-2); color: var(--muted);
+}
+.status .badge.st-nodata { color: var(--muted); font-size: 15px; font-weight: 500; letter-spacing: 0; }
+.status .badge.st-waiting { color: var(--ok); border-color: var(--ok); }
+.status .badge.st-feeding {
+  color: #fff; background: var(--accent); border-color: var(--accent);
+  animation: status-pulse 1.2s ease-in-out infinite;
+}
+.status .badge.st-nohb { color: var(--warn); border-color: var(--warn); }
+.status .badge.st-empty { color: var(--error); border-color: var(--error); }
+@keyframes status-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .55; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .status .badge.st-feeding { animation: none; }
+}
+.status .chips { display: flex; gap: 6px; }
+.status .chip {
+  flex: 1; text-align: center; padding: 4px 0;
+  font-family: var(--font-mono); font-size: 15px;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px;
+}
+.status .desired { font-family: var(--font-mono); font-size: 12px; }
+.status .next { font-size: 13px; }
+.status .portion { font-family: var(--font-mono); font-size: 20px; }
+.status .sensors { display: flex; flex-direction: column; gap: 5px; }
+.status .sensor { display: flex; align-items: center; gap: 8px; }
+.status .bar-label { width: 12px; text-align: center; font-size: 12px; }
+.status .bar-track {
+  flex: 1; height: 10px; border-radius: 5px; overflow: hidden;
+  background: var(--panel-2); border: 1px solid var(--border);
+}
+.status .bar-fill { height: 100%; width: 0; background: var(--accent); transition: width .3s ease; }
+.status .bar-value {
+  width: 64px; text-align: right; font-family: var(--font-mono); font-size: 12px;
+}
+.status .sync { white-space: pre-line; font-size: 13px; }
+.status .link-state { font-weight: 600; }
+.status .link-age, .status .counters { font-size: 12px; }
+.status .actions { display: flex; gap: 8px; margin-top: auto; padding-top: 4px; flex: none; }
+.status .actions .btn { flex: 1; padding: 10px 12px; font-weight: 600; letter-spacing: .04em; }
