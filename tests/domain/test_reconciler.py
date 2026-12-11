@@ -334,3 +334,32 @@ async def test_new_value_is_sent_during_grace_of_the_previous_one(rig):
     await asyncio.sleep(0)
     await rig.rec._task
     assert [c.revolutions for c in rig.sender.sent] == [1.5, 2.0]
+
+
+async def test_apply_feed_times_is_sent_once_with_reconciler_running(tmp_path):
+    from feeder.protocol.messages import LogicState as LS
+    from tests.support import ConsoleRig
+
+    rig = ConsoleRig(tmp_path)
+    await rig.reconciler.start()
+    try:
+        rig.link.set_status(LS.WAITING)
+        status = rig.link.last_status
+        rig.bus.publish(Topic.STATUS, status)  # in sync except the initial TIME_SYNC
+        await asyncio.sleep(0)
+        await rig.reconciler._task
+        rig.link.sent.clear()
+
+        applied = await rig.service.apply_feed_times((T(7, 0), T(12, 0), T(17, 0)))
+        assert applied.result.ok
+        await asyncio.sleep(0)
+        if rig.reconciler._task is not None:
+            await rig.reconciler._task
+        rig.bus.publish(Topic.STATUS, status)  # STM has not applied it yet: still old times
+        await asyncio.sleep(0)
+        await rig.reconciler._task
+        sent = [type(c).__name__ for c in rig.link.sent]
+        assert sent == ["SetFeedTimes"]
+        assert rig.reconciler.report()["feed_times"] == "pending"
+    finally:
+        await rig.reconciler.stop()

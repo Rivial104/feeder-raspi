@@ -477,8 +477,9 @@ Zestaw komend:
 | `cmd stop` | zatrzymanie silnika i czyszczenie kolejki (`CMD_STOP`) |
 | `cmd sync` | wymuszony `TIME_SYNC` (z ostrzeżeniem w oknie ochronnym) |
 | `config` | pożądana konfiguracja i różnice względem STM |
-| `config times 08:00 13:00 18:00` | nowe godziny karmienia (zapis + uzgodnienie) |
-| `config rev 1.5` | obroty na porcję |
+| `config times 08:00 13:00 18:00` | nowe godziny karmienia: wysłane od razu do STM z jego odpowiedzią (ACK/NACK), zapisane, o ile STM ich nie odrzuci |
+| `config rev 1.5` | obroty na porcję, tak samo jak wyżej |
+| `config push` | ponowne wysłanie zapisanej konfiguracji (godziny + obroty) do STM |
 | `link` | statystyki łącza: ramki, błędy CRC, zgubione STATUS, ponowienia, timeouty |
 | `log [n] [--level warn]` | ostatnie zdarzenia |
 | `camera` | stan kamery: rozdzielczość, fps, liczba widzów |
@@ -693,7 +694,7 @@ Ustawienia są ładowane przez `tomllib` (w bibliotece standardowej) do `datacla
 1. **UART na Pi 5 (inaczej niż w [raspi.md](raspi.md) §2, który opisuje Pi 3/4).**
    - Bluetooth ma na Pi 5 osobny UART, więc `dtoverlay=disable-bt` **nie jest potrzebne**.
    - Piny GPIO14/15 to UART0. Włącz go w `/boot/firmware/config.txt`: `dtparam=uart0=on`. Urządzenie: `/dev/ttyAMA0`.
-   - `/dev/serial0` na Pi 5 domyślnie wskazuje osobne złącze debug UART (`ttyAMA10`), dlatego w ustawieniach podaj wprost `/dev/ttyAMA0`. Sprawdź `ls -l /dev/serial* /dev/ttyAMA*`.
+   - `/dev/serial0` na Pi 5 wskazuje osobne złącze debug UART (`ttyAMA10`; potwierdzone na sprzęcie), dlatego w ustawieniach podaj wprost `/dev/ttyAMA0`. Sprawdź `ls -l /dev/serial* /dev/ttyAMA*`.
    - Konsola logowania nie może być na tym porcie (`raspi-config` → Interface → Serial Port: konsola wyłączona).
    - Test przed podłączeniem STM: zewrzyj GPIO14 z GPIO15 i sprawdź, czy wysłane bajty wracają (pętla zwrotna).
 2. **Kamera:** Pi 5 ma mniejsze złącza CSI (22-pin), więc moduły kamer z gniazdem 15-pin potrzebują taśmy 22→15. Picamera2 jest w systemie (`python3-picamera2`). Sprawdzenie: `rpicam-hello --list-cameras`.

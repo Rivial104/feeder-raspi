@@ -122,8 +122,35 @@ async def test_config_times_sets_and_persists(rig):
     out = await rig.run("config times 7:30 12:00 19:15")
     assert out.lines[0].level is Level.OK
     assert "07:30 12:00 19:15" in out.lines[0].text
-    assert "reconciler" in out.lines[-1].text
+    assert "SET_FEED_TIMES 07:30:00 12:00:00 19:15:00: ACK" in out.text
     assert [f"{t:%H:%M}" for t in rig.store.current.feed_times] == ["07:30", "12:00", "19:15"]
+    assert type(rig.link.sent[-1]).__name__ == "SetFeedTimes"
+
+
+async def test_config_times_without_answer_is_saved(rig):
+    rig.link.outcome = Outcome.TIMEOUT
+    out = await rig.run("config times 7:30 12:00 19:15")
+    assert "did not answer" in out.text
+    assert "reconciler will send it again" in out.lines[-1].text
+    assert rig.store.current.feed_times[0] == dt.time(7, 30)
+
+
+async def test_config_times_rejected_is_not_saved(rig):
+    rig.link.outcome = Outcome.NACK
+    rig.link.nack_code = 2
+    out = await rig.run("config times 7:30 12:00 19:15")
+    assert out.lines[-1].level is Level.ERROR
+    assert "NOT saved" in out.lines[-1].text
+    assert rig.store.current.feed_times[0] == dt.time(8, 0)
+
+
+async def test_config_push_sends_saved_config(rig):
+    out = await rig.run("config push")
+    assert [type(c).__name__ for c in rig.link.sent] == ["SetFeedTimes", "SetRevolution"]
+    assert rig.link.sent[0].times == rig.store.current.feed_times
+    assert levels(out) == [Level.OK, Level.OK]
+    usage = await rig.run("config push now")
+    assert usage.lines[-1].text.startswith("usage: config")
 
 
 async def test_config_times_warns_on_duplicates(rig):

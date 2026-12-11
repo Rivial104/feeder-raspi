@@ -13,7 +13,7 @@ from feeder.domain.config_store import ConfigStore, FeederConfig
 from feeder.domain.reconciler import Reconciler, circular_distance, seconds_of_day
 from feeder.domain.state import FeederState
 from feeder.link.stm_link import CommandResult, Outcome, StmLink
-from feeder.protocol.messages import Spin, Stop, TimeSync
+from feeder.protocol.messages import SetFeedTimes, SetRevolution, Spin, Stop, TimeSync
 
 
 class GuardWindowError(RuntimeError):
@@ -28,6 +28,15 @@ class ClockNotSynchronizedError(RuntimeError):
 class ConfigChange:
     config: FeederConfig
     warnings: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class AppliedChange:
+    """A setting sent to the STM right away. ``change`` is None when it was not saved
+    because the STM rejected it (NACK)."""
+
+    change: ConfigChange | None
+    result: CommandResult
 
 
 class FeederService:
@@ -98,6 +107,41 @@ class FeederService:
         config = self._store.update(self._store.current.replace(revolution=revolutions))
         self._events.info("config", f"revolutions per portion set to {config.revolution:g}", actor)
         return ConfigChange(config)
+
+    # ---- configuration sent to the STM immediately (with the STM's answer) ---------------
+    # Order: validate, send, then save. The ACK marks the value as just applied, so the
+    # Reconciler does not send it a second time when the saved config changes.
+
+    async def apply_feed_times(
+        self, times: Sequence[dt.time], actor: str | None = None
+    ) -> AppliedChange:
+        candidate = self._store.current.replace(feed_times=tuple(times))  # ConfigError
+        result = await self._link.send(SetFeedTimes(candidate.feed_times))
+        if result.outcome is Outcome.NACK:
+            self._events.error("config", f"STM rejected the feed times: {result.describe()}", actor)
+            return AppliedChange(None, result)
+        return AppliedChange(self.set_feed_times(candidate.feed_times, actor), result)
+
+    async def apply_revolution(self, revolutions: float, actor: str | None = None) -> AppliedChange:
+        candidate = self._store.current.replace(revolution=revolutions)  # ConfigError
+        result = await self._link.send(SetRevolution(candidate.revolution))
+        if result.outcome is Outcome.NACK:
+            self._events.error(
+                "config", f"STM rejected the revolutions: {result.describe()}", actor
+            )
+            return AppliedChange(None, result)
+        return AppliedChange(self.set_revolution(candidate.revolution, actor), result)
+
+    async def push_config(self, actor: str | None = None) -> list[CommandResult]:
+        """Send the saved feed times and revolutions to the STM now, whatever it reports."""
+        config = self._store.current
+        results = [
+            await self._link.send(SetFeedTimes(config.feed_times)),
+            await self._link.send(SetRevolution(config.revolution)),
+        ]
+        summary = ", ".join(r.describe() for r in results)
+        self._events.info("config", f"configuration pushed to the STM: {summary}", actor)
+        return results
 
     def _feed_time_warnings(self, config: FeederConfig) -> list[str]:
         warnings = []

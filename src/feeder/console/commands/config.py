@@ -1,11 +1,20 @@
-"""The `config` command: desired configuration, applied to the STM by the reconciler."""
+"""The `config` command: show the saved configuration, change it and send it to the STM."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-from feeder.console.base import CommandContext, ConsoleCommand, ConsoleOutput, Level, UsageError
+from feeder.console.base import (
+    CommandContext,
+    ConsoleCommand,
+    ConsoleOutput,
+    Level,
+    UsageError,
+    format_result,
+)
 from feeder.domain.config_store import parse_hhmm
+from feeder.domain.service import AppliedChange
+from feeder.link.stm_link import CommandResult, Outcome
 
 
 def _badge(state: str) -> str:
@@ -17,23 +26,28 @@ class ConfigCommand(ConsoleCommand):
 
     name = "config"
     summary = "show or change feed times and revolutions"
-    usage = "config | config times HH:MM HH:MM HH:MM | config rev <revolutions>"
+    usage = "config | config times HH:MM HH:MM HH:MM | config rev <revolutions> | config push"
     help = (
-        "config                      show the desired configuration and its sync state\n"
+        "config                          show the saved configuration and its sync state\n"
         "config times HH:MM HH:MM HH:MM  set the three daily feed times\n"
-        "config rev <number>         set revolutions per portion\n"
-        "Changes are saved and the reconciler sends them to the STM."
+        "config rev <number>             set revolutions per portion\n"
+        "config push                     send the saved configuration to the STM again\n"
+        "`times` and `rev` send the value to the STM at once and show its answer; the value\n"
+        "is saved unless the STM rejects it. Without an answer it is saved anyway and the\n"
+        "reconciler keeps sending it until the STM reports it (also after an STM reset)."
     )
-    subcommands = ("times", "rev")
+    subcommands = ("times", "rev", "push")
 
     async def execute(self, args: Sequence[str], ctx: CommandContext) -> ConsoleOutput:
         if not args:
             return self._show(ctx)
         sub, rest = args[0].lower(), list(args[1:])
         if sub == "times":
-            return self._times(rest, ctx)
+            return await self._times(rest, ctx)
         if sub in ("rev", "revolution"):
-            return self._rev(rest, ctx)
+            return await self._rev(rest, ctx)
+        if sub == "push":
+            return await self._push(rest, ctx)
         raise UsageError(f"unknown subcommand: {args[0]}")
 
     def _show(self, ctx: CommandContext) -> ConsoleOutput:
@@ -55,27 +69,49 @@ class ConfigCommand(ConsoleCommand):
             return out.ok("in sync with the STM")
         return out.warn("not in sync yet: the reconciler is working on it")
 
-    def _times(self, rest: list[str], ctx: CommandContext) -> ConsoleOutput:
+    async def _times(self, rest: list[str], ctx: CommandContext) -> ConsoleOutput:
         if len(rest) != 3:
             raise UsageError("exactly 3 times are required")
         times = [parse_hhmm(text) for text in rest]
-        change = ctx.service.set_feed_times(times, ctx.actor)
-        listed = " ".join(f"{t:%H:%M}" for t in change.config.feed_times)
-        out = ConsoleOutput().ok(f"feed times set to {listed}")
-        for warning in change.warnings:
-            out.warn(warning)
-        return out.info("the reconciler will send it to the STM")
+        applied = await ctx.service.apply_feed_times(times, ctx.actor)
+        listed = " ".join(f"{t:%H:%M}" for t in times)
+        return _applied_output(applied, f"feed times set to {listed}", "feed times")
 
-    def _rev(self, rest: list[str], ctx: CommandContext) -> ConsoleOutput:
+    async def _rev(self, rest: list[str], ctx: CommandContext) -> ConsoleOutput:
         if len(rest) != 1:
             raise UsageError("exactly 1 value is required")
         try:
             value = float(rest[0])
         except ValueError:
             raise UsageError(f"not a number: {rest[0]}") from None
-        change = ctx.service.set_revolution(value, ctx.actor)
-        return (
-            ConsoleOutput()
-            .ok(f"revolutions per portion set to {change.config.revolution:g}")
-            .info("the reconciler will send it to the STM")
-        )
+        applied = await ctx.service.apply_revolution(value, ctx.actor)
+        return _applied_output(applied, f"revolutions per portion set to {value:g}", "revolutions")
+
+    async def _push(self, rest: list[str], ctx: CommandContext) -> ConsoleOutput:
+        if rest:
+            raise UsageError("config push takes no arguments")
+        out = ConsoleOutput()
+        for result in await ctx.service.push_config(ctx.actor):
+            out.extend(_result_lines(result))
+        return out
+
+
+def _result_lines(result: CommandResult) -> ConsoleOutput:
+    if result.outcome is Outcome.TIMEOUT:
+        # Unlike SPIN, repeating a setting is harmless: no need to warn about duplicates.
+        return ConsoleOutput().warn(f"{result.describe()}: the STM did not answer")
+    return format_result(result)
+
+
+def _applied_output(applied: AppliedChange, saved_text: str, what: str) -> ConsoleOutput:
+    out = ConsoleOutput()
+    if applied.change is None:
+        out.extend(_result_lines(applied.result))
+        return out.error(f"{what} NOT saved: the STM rejected them")
+    out.ok(saved_text)
+    for warning in applied.change.warnings:
+        out.warn(warning)
+    out.extend(_result_lines(applied.result))
+    if applied.result.outcome is Outcome.TIMEOUT:
+        out.info("saved: the reconciler will send it again when the STM answers")
+    return out
