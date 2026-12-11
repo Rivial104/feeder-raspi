@@ -48,7 +48,9 @@ def rig(tmp_path):
     store.open()
     events = EventLog()
     clock = Clock()
-    settings = CaptureSettings(capture_interval_s=2.0, max_per_event=3, quiet_s=3.0)
+    settings = CaptureSettings(
+        capture_interval_s=2.0, max_per_event=3, quiet_s=3.0, active_hours="06:00-20:00"
+    )
     service = CaptureService(
         store, MotionDetector(confirm_frames=1), settings, events=events, now=clock
     )
@@ -178,3 +180,19 @@ async def test_with_fake_camera_end_to_end(tmp_path):
         await camera.stop()
         await capture.stop()
     assert capture.errors == 0
+
+
+def test_default_is_always_active_also_at_night(tmp_path):
+    store = CaptureStore(tmp_path / "captures", max_bytes=50 * 1024**2)
+    store.open()
+    try:
+        night = Clock(dt.datetime(2026, 5, 4, 2, 30))
+        service = CaptureService(
+            store, MotionDetector(confirm_frames=1), CaptureSettings(), now=night
+        )
+        service.process(frame(0, 0.0))
+        service.process(frame(1, 0.2, square_x=100))
+        assert service.photos_saved == 1
+        assert service.stats()["active_hours"] == "always"
+    finally:
+        store.close()

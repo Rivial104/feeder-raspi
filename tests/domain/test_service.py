@@ -208,22 +208,12 @@ async def test_set_feed_times_persists_and_publishes(env):
     assert entry.message == "feed times set to 07:30 14:00 20:15"
 
 
-async def test_set_feed_times_warns_when_too_soon(env):
-    change = env.service.set_feed_times([T(12, 1), T(14, 0), T(20, 0)], "x")
-    assert len(change.warnings) == 1
-    assert "12:01" in change.warnings[0]
-    assert [e.level for e in env.entries()] == ["info", "warn"]
-    assert env.entries("warn")[0].message == change.warnings[0]
-    assert env.entries("warn")[0].actor == "x"
-
-
-@pytest.mark.parametrize(
-    ("feed", "warns"),
-    [(T(12, 1), True), (T(12, 2), False), (T(12, 0), True), (T(11, 59), False)],
-)
-async def test_set_feed_times_two_minute_boundary(env, feed, warns):
-    change = env.service.set_feed_times([feed, T(14, 0), T(20, 0)])
-    assert bool(change.warnings) is warns
+@pytest.mark.parametrize("feed", [T(12, 0), T(12, 1), T(12, 2), T(11, 59)])
+async def test_set_feed_times_close_to_now_does_not_warn(env, feed):
+    # The user decides; no "too soon" warning (removed on request).
+    change = env.service.set_feed_times([feed, T(14, 0), T(20, 0)], "x")
+    assert change.warnings == []
+    assert [e.level for e in env.entries()] == ["info"]
 
 
 async def test_set_feed_times_warns_on_shared_time(env):
@@ -232,9 +222,10 @@ async def test_set_feed_times_warns_on_shared_time(env):
     assert "share a time" in change.warnings[0]
 
 
-async def test_set_feed_times_duplicate_soon_time_warns_twice(env):
+async def test_set_feed_times_duplicate_soon_time_warns_once(env):
     change = env.service.set_feed_times([T(12, 1), T(12, 1), T(20, 0)])
-    assert len(change.warnings) == 2
+    assert len(change.warnings) == 1
+    assert "share a time" in change.warnings[0]
 
 
 @pytest.mark.parametrize(

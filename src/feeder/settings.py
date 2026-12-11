@@ -55,7 +55,7 @@ class CaptureSettings:
     enabled: bool = True
     dir: str = "captures"  # relative to storage.data_dir, or absolute
     max_storage_gb: float = 5.0  # oldest photos are deleted above this
-    active_hours: str = "06:00-20:00"  # local time; "" = always (no IR: nights are useless)
+    active_hours: str = ""  # "" = always; or local "HH:MM-HH:MM" (may wrap midnight)
     analysis_fps: float = 5.0
     pixel_threshold: int = 25  # luma difference counted as change
     min_area: float = 0.005  # fraction of the picture that must change

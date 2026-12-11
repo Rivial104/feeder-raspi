@@ -145,13 +145,6 @@ class FeederService:
 
     def _feed_time_warnings(self, config: FeederConfig) -> list[str]:
         warnings = []
-        now_s = seconds_of_day(self._clock.now().time())
-        for t in sorted(set(config.feed_times)):
-            ahead = (seconds_of_day(t) - now_s) % 86400
-            if ahead < 120:
-                warnings.append(
-                    f"{t:%H:%M} is less than 2 minutes ahead: today's feeding may not happen"
-                )
         if len(set(config.feed_times)) < len(config.feed_times):
             warnings.append("two slots share a time: the STM feeds once at that time")
         return warnings

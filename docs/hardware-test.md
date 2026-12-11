@@ -157,13 +157,13 @@ pole widzenia), 2592×1944. Domyślnie `main_size = [1920, 1080]`.
 
 ### Zdjęcia przy ruchu (etap 10.1)
 
-Działają w godzinach `active_hours` (domyślnie 06:00–20:00), zapisują się w
+Działają całą dobę (także w nocy; ograniczenie godzin: `active_hours`), zapisują się w
 `/var/lib/feeder/captures` (limit 5 GB, najstarsze kasowane). Ustawienia: sekcja `[capture]`
 w `/etc/feeder/feeder.toml` (opis w `config/feeder.example.toml`).
 
 | # | Co zrobić | Czego się spodziewać |
 |---|---|---|
-| 22 | w godzinach pracy pomachaj ręką przed kamerą | w logu `motion event N: k photo(s) in X s`; `captures` pokazuje nowe zdjęcia |
+| 22 | pomachaj ręką przed kamerą | w logu `motion event N: k photo(s) in X s`; `captures` pokazuje nowe zdjęcia |
 | 23 | przycisk **Captures** pod obrazem | galeria miniatur; kliknięcie otwiera zdjęcie w pełnej rozdzielczości (←/→, Download) |
 | 24 | dzień pracy przy karmniku, potem `captures` | **[odeślij]** liczba zdjęć i zdarzeń, ile z nich to ptaki, a ile fałszywe alarmy (liście, cienie, światło) |
 

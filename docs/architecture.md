@@ -752,7 +752,7 @@ Pierwszy krok działa bez modelu: `CaptureService` (wątek, odbiorca klatek z `F
 - **zapis:** zdjęcie `main` (JPEG 90) + miniatura `lores` w `data_dir/captures/RRRR-MM-DD/`,
   metadane (czas, zdarzenie, wynik ruchu, ramka zmiany) w SQLite `captures.db`; po przekroczeniu
   `max_storage_gb` kasowane są najstarsze zdjęcia;
-- **godziny pracy:** `active_hours` (domyślnie 06:00–20:00; ov5647 nie widzi w nocy);
+- **godziny pracy:** domyślnie cała doba, także w nocy (zwierzęta przy karmniku); `active_hours` może to ograniczyć, np. `"06:00-20:00"`;
 - **dostęp:** galeria na stronie (przycisk Captures pod obrazem), `GET /api/captures`,
   `/captures/<id>.jpg`, komenda `captures` (`captures pause|resume`).
 

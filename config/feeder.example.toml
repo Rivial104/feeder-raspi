@@ -28,7 +28,7 @@ data_dir = "/var/lib/feeder"
 enabled = true
 dir = "captures"            # względem storage.data_dir
 max_storage_gb = 5.0        # powyżej najstarsze zdjęcia są kasowane
-active_hours = "06:00-20:00"  # "" = cała doba
+active_hours = ""           # "" = cała doba; albo np. "06:00-20:00"
 capture_interval_s = 2.0    # najwyżej jedno zdjęcie na tyle sekund w trakcie ruchu
 max_per_event = 10
 min_area = 0.005            # jaka część obrazu musi się zmienić (czułość)
