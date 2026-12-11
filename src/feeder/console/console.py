@@ -34,10 +34,12 @@ class Console:
         *,
         camera: Any = None,  # CameraService | None
         preview: Any = None,  # MjpegPreview | None
+        captures: Any = None,  # CaptureService | None
     ) -> None:
         self.service = service
         self.camera = camera
         self.preview = preview
+        self.captures = captures
         self._commands: dict[str, ConsoleCommand] = {}
         self._aliases: dict[str, str] = {}
         if commands is None:
@@ -85,6 +87,7 @@ class Console:
             actor=actor,
             camera=self.camera,
             preview=self.preview,
+            captures=self.captures,
         )
         try:
             return await command.execute(args, ctx)

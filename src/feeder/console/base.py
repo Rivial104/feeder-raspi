@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from feeder.camera.service import CameraService
     from feeder.console.console import Console
     from feeder.domain.service import FeederService
+    from feeder.vision.capture import CaptureService
 
 
 class Level(StrEnum):
@@ -139,6 +140,7 @@ class CommandContext:
     actor: str | None = None
     camera: CameraService | None = None
     preview: MjpegPreview | None = None
+    captures: CaptureService | None = None
 
 
 class ConsoleCommand(ABC):

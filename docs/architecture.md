@@ -738,6 +738,26 @@ Cały zestaw działa na PC/WSL bez sprzętu.
 
 Na razie w kodzie zostają tylko punkty zaczepienia: kamera działa bez przerwy, `FrameHub` przyjmuje kolejnych odbiorców, strumień `main` w wysokiej rozdzielczości jest dostępny. Analizę dokładamy po etapie 9.
 
+### 12.0 Krok 10.1: zbieranie zdjęć (zrobione)
+
+Pierwszy krok działa bez modelu: `CaptureService` (wątek, odbiorca klatek z `FrameHub`) uruchamia
+`MotionDetector` 5 razy na sekundę na kanale Y strumienia `lores`:
+
+- **wykrywanie ruchu:** różnica z tłem (średnia krocząca) na obrazie zmniejszonym 4×; ruch to zmiana
+  ≥ `min_area` obrazu przez `confirm_frames` kolejnych klatek; zmiana > `max_area` (chmura,
+  automatyczna ekspozycja) resetuje tło i nie wyzwala zdjęć; nieruchomy obiekt (ptak siedzący bez
+  ruchu, przestawiona miska) wtapia się w tło po ok. minucie;
+- **zdarzenie:** kolejne klatki z ruchem tworzą jedno zdarzenie; w trakcie najwyżej jedno zdjęcie na
+  `capture_interval_s`, do `max_per_event`; koniec po `quiet_s` bez ruchu, wpis w dzienniku zdarzeń;
+- **zapis:** zdjęcie `main` (JPEG 90) + miniatura `lores` w `data_dir/captures/RRRR-MM-DD/`,
+  metadane (czas, zdarzenie, wynik ruchu, ramka zmiany) w SQLite `captures.db`; po przekroczeniu
+  `max_storage_gb` kasowane są najstarsze zdjęcia;
+- **godziny pracy:** `active_hours` (domyślnie 06:00–20:00; ov5647 nie widzi w nocy);
+- **dostęp:** galeria na stronie (przycisk Captures pod obrazem), `GET /api/captures`,
+  `/captures/<id>.jpg`, komenda `captures` (`captures pause|resume`).
+
+Konfiguracja w sekcji `[capture]` (domyślnie włączona). Zebrane zdjęcia to zbiór do kroków 10.2–10.3.
+
 ### 12.1 Pipeline
 
 ```mermaid
@@ -781,7 +801,7 @@ Ten sam kod `vision/pipeline.py` działa w obu trybach; różni się tylko źró
 Każdy etap kończy się działającym, przetestowanym kodem.
 
 **Stan (2026-12-11):** etapy 0–9 zrobione i sprawdzone na sprzęcie (Pi 5, STM32, kamera ov5647,
-dostęp z telefonu przez Tailscale). Do zrobienia: etap 10 (analiza obrazu). Drobne otwarte sprawy:
+dostęp z telefonu przez Tailscale). Etap 10: krok 10.1 (zbieranie zdjęć przy ruchu) zrobiony, dalej 10.2–10.4. Drobne otwarte sprawy:
 czujniki wysyłają na razie surowe ADC (kalibracja do mm po stronie firmware). Sprawdzone na
 sprzęcie: limit 3 porcji w kolejce obejmuje porcję w trakcie (czwarty `CMD_SPIN` dostaje NACK 3).
 
@@ -797,7 +817,7 @@ sprzęcie: limit 3 porcji w kolejce obejmuje porcję w trakcie (czwarty `CMD_SPI
 | 7 | Frontend | układ z §7, `ws.js`, `status.js`, `terminal.js`, `camera.js`, wersja mobilna | pełna obsługa w trybie `--sim` z PC |
 | 8 | Raspi i sprzęt | konfiguracja z §10, `SerialTransport`, unit systemd, test z prawdziwym STM | lista kontrolna niżej |
 | 9 | Tailscale | `tailscale serve`, zapis `actor` w zdarzeniach, ACL | strona działa z telefonu poza domem, w logu widać login |
-| 10 | Analiza obrazu | §12: najpierw zbieranie wycinków (MotionGate + detektor), potem klasyfikator gatunków, `VisitStore`, statystyki w UI | osobny plan po etapie 9 |
+| 10 | Analiza obrazu | §12: 10.1 zbieranie zdjęć przy ruchu (**zrobione**), 10.2 detektor ptaków, 10.3 klasyfikator gatunków, 10.4 statystyki w UI | 10.1: zdjęcia ptaków zbierają się same, galeria na stronie |
 
 Lista kontrolna etapu 8 (sprzęt):
 - `link` pokazuje STATUS co 1 s, zero błędów CRC przez 10 minut;

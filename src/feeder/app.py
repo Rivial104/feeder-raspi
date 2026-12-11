@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from feeder.console.console import Console
@@ -37,6 +38,7 @@ class Application:
         self.console: Console | None = None
         self.camera: Any = None  # CameraService
         self.preview: Any = None  # MjpegPreview
+        self.captures: Any = None  # CaptureService, None when [capture] enabled = false
         self._log_handler: logging.Handler | None = None
         self._services: list[Service] = services if services is not None else self._build()
         self._started: list[Service] = []
@@ -64,9 +66,34 @@ class Application:
         self.service = FeederService(link, store, reconciler, state, clock, self.event_log)
         camera, preview = self._build_camera()
         self.camera, self.preview = camera, preview
-        self.console = Console(self.service, camera=camera, preview=preview)
+        capture = self._build_capture(camera.hub)
+        self.captures = capture
+        self.console = Console(self.service, camera=camera, preview=preview, captures=capture)
         web = self._build_web()
-        return [reconciler, state, link, preview, camera, web]
+        optional = [capture] if capture is not None else []
+        return [reconciler, state, link, preview, *optional, camera, web]
+
+    def _build_capture(self, hub: Any) -> Any:
+        c = self.settings.capture
+        if not c.enabled:
+            return None
+        from feeder.vision.capture import CaptureService
+        from feeder.vision.motion import MotionDetector
+        from feeder.vision.store import CaptureStore
+
+        root = Path(c.dir)
+        if not root.is_absolute():
+            root = self.settings.storage.data_dir / root
+        store = CaptureStore(root, max_bytes=int(c.max_storage_gb * 1024**3))
+        detector = MotionDetector(
+            pixel_threshold=c.pixel_threshold,
+            min_area=c.min_area,
+            max_area=c.max_area,
+            confirm_frames=c.confirm_frames,
+        )
+        service = CaptureService(store, detector, c, events=self.event_log)
+        hub.add_sink(service)
+        return service
 
     def _build_camera(self) -> tuple[Any, Any]:
         from feeder.camera.hub import FrameHub
@@ -102,6 +129,7 @@ class Application:
             trust_identity_headers=host in ("127.0.0.1", "localhost", "::1"),
             camera=self.camera,
             preview=self.preview,
+            captures=self.captures,
         )
         return WebServer(create_app(ctx), host, port)
 

@@ -155,6 +155,21 @@ pole widzenia), 2592×1944. Domyślnie `main_size = [1920, 1080]`.
 | 16 | pole widzenia | jeśli obraz jest za bardzo „przybliżony”, w `/etc/feeder/feeder.toml` ustaw `[camera]` `main_size = [1296, 972]` i `lores_size = [640, 480]`, restart, porównaj |
 | 17 | obciążenie, z otwartym podglądem i bez | `top` (CPU procesu python), `vcgencmd measure_temp`, `vcgencmd get_throttled` (ma być `0x0`) **[odeślij]** |
 
+### Zdjęcia przy ruchu (etap 10.1)
+
+Działają w godzinach `active_hours` (domyślnie 06:00–20:00), zapisują się w
+`/var/lib/feeder/captures` (limit 5 GB, najstarsze kasowane). Ustawienia: sekcja `[capture]`
+w `/etc/feeder/feeder.toml` (opis w `config/feeder.example.toml`).
+
+| # | Co zrobić | Czego się spodziewać |
+|---|---|---|
+| 22 | w godzinach pracy pomachaj ręką przed kamerą | w logu `motion event N: k photo(s) in X s`; `captures` pokazuje nowe zdjęcia |
+| 23 | przycisk **Captures** pod obrazem | galeria miniatur; kliknięcie otwiera zdjęcie w pełnej rozdzielczości (←/→, Download) |
+| 24 | dzień pracy przy karmniku, potem `captures` | **[odeślij]** liczba zdjęć i zdarzeń, ile z nich to ptaki, a ile fałszywe alarmy (liście, cienie, światło) |
+
+Za dużo fałszywych alarmów: zwiększ `min_area` (np. `0.01`); ptaki nie łapane: zmniejsz (np. `0.003`).
+Wstrzymanie bez restartu: `captures pause` / `captures resume`.
+
 ## 8. Tailscale
 
 ```bash
@@ -200,4 +215,5 @@ STM i `sudo systemctl start feeder`.
 - wyjście komend `link` i `camera` po kilku minutach pracy,
 - wszystkie linie `WARNING` / `ERROR` z `journalctl -u feeder`,
 - punkt 14 (kolory) i 17 (CPU, temperatura),
+- punkt 24 (zdjęcia: ptaki vs fałszywe alarmy),
 - wszystko, co zachowało się inaczej niż w tabelach.

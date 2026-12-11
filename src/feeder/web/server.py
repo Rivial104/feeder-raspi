@@ -26,6 +26,7 @@ from feeder.domain.service import FeederService
 if TYPE_CHECKING:
     from feeder.camera.preview import MjpegPreview
     from feeder.camera.service import CameraService
+    from feeder.vision.capture import CaptureService
 
 log = logging.getLogger(__name__)
 
@@ -59,10 +60,15 @@ class WebContext:
     trust_identity_headers: bool = True
     camera: CameraService | None = None
     preview: MjpegPreview | None = None
+    captures: CaptureService | None = None
 
     def state(self) -> dict[str, Any]:
-        """Feeder state plus camera status: what GET /api/state and WebSocket send."""
-        return {**self.service.state(), "camera": camera_stats(self.camera, self.preview)}
+        """Feeder state plus camera and capture status: what GET /api/state and WebSocket send."""
+        return {
+            **self.service.state(),
+            "camera": camera_stats(self.camera, self.preview),
+            "captures": self.captures.stats() if self.captures else {"enabled": False},
+        }
 
 
 def camera_stats(camera: CameraService | None, preview: MjpegPreview | None) -> dict[str, Any]:
@@ -88,7 +94,7 @@ def get_actor(conn: HTTPConnection) -> str | None:
 
 
 def create_app(ctx: WebContext) -> FastAPI:
-    from feeder.web import api, stream, ws
+    from feeder.web import api, captures, stream, ws
 
     app = FastAPI(
         title="Feeder",
@@ -100,6 +106,7 @@ def create_app(ctx: WebContext) -> FastAPI:
     app.include_router(api.router, prefix="/api")
     app.include_router(ws.router)
     app.include_router(stream.router)
+    app.include_router(captures.router)
     app.mount("/static", RevalidatedStaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/", include_in_schema=False)

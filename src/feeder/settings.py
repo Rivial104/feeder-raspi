@@ -49,6 +49,25 @@ class StorageSettings:
 
 
 @dataclass(frozen=True)
+class CaptureSettings:
+    """Motion-triggered photos (stage 10.1): a dataset for bird detection and species."""
+
+    enabled: bool = True
+    dir: str = "captures"  # relative to storage.data_dir, or absolute
+    max_storage_gb: float = 5.0  # oldest photos are deleted above this
+    active_hours: str = "06:00-20:00"  # local time; "" = always (no IR: nights are useless)
+    analysis_fps: float = 5.0
+    pixel_threshold: int = 25  # luma difference counted as change
+    min_area: float = 0.005  # fraction of the picture that must change
+    max_area: float = 0.6  # above this it is a lighting change, not motion
+    confirm_frames: int = 2
+    capture_interval_s: float = 2.0  # at most one photo per interval during an event
+    max_per_event: int = 10
+    quiet_s: float = 3.0  # an event ends after this long without motion
+    photo_quality: int = 90
+
+
+@dataclass(frozen=True)
 class VisionSettings:
     enabled: bool = False
     mode: Literal["local", "remote"] = "local"
@@ -60,6 +79,7 @@ class Settings:
     camera: CameraSettings = field(default_factory=CameraSettings)
     web: WebSettings = field(default_factory=WebSettings)
     storage: StorageSettings = field(default_factory=StorageSettings)
+    capture: CaptureSettings = field(default_factory=CaptureSettings)
     vision: VisionSettings = field(default_factory=VisionSettings)
     simulate: bool = False  # --sim: STM simulator + fake camera instead of hardware
 

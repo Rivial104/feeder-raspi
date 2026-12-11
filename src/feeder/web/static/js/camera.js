@@ -27,8 +27,9 @@ function snapshotName(d = new Date()) {
 }
 
 export class CameraView {
-  constructor(root) {
+  constructor(root, { onGallery } = {}) {
     this.root = root;
+    this._onGallery = onGallery;
     this._loaded = false;
     this._failed = false;
     this._streaming = false; // src is currently set
@@ -76,10 +77,14 @@ export class CameraView {
     this.fsBtn = el("button", "btn", "Fullscreen");
     this.fsBtn.type = "button";
     this.fsBtn.addEventListener("click", () => this._toggleFullscreen());
+    this.galleryBtn = el("button", "btn", "Captures");
+    this.galleryBtn.type = "button";
+    this.galleryBtn.addEventListener("click", () => this._onGallery && this._onGallery());
+    this.galleryBtn.hidden = !onGallery;
     this.info = el("span", "info muted");
     this.msg = el("span", "msg lvl-error");
     this.msg.hidden = true;
-    this.toolbar.append(this.snapBtn, this.fsBtn, this.msg, this.info);
+    this.toolbar.append(this.snapBtn, this.fsBtn, this.galleryBtn, this.msg, this.info);
 
     this.root.append(this.frame, this.toolbar);
 

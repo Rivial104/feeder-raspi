@@ -36,7 +36,7 @@ def test_every_asset_in_index_is_served(client):
 
 def test_expected_modules_exist():
     names = {p.name for p in JS_FILES}
-    assert {"main.js", "ws.js", "terminal.js", "status.js", "camera.js"} <= names
+    assert {"main.js", "ws.js", "terminal.js", "status.js", "camera.js", "gallery.js"} <= names
 
 
 def exports_of(path: Path) -> set[str]:
