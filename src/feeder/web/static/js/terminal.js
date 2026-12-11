@@ -168,6 +168,17 @@ export class Terminal {
     return el("div", `term-line ${className || ""}`.trim(), text);
   }
 
+  // A console output line; `spans` (when present) colours parts of it, e.g. commands.
+  _outputNode(line) {
+    const spans = Array.isArray(line.spans) ? line.spans : [];
+    if (!spans.length) return this._lineNode(String(line.text ?? ""), levelClass(line.level));
+    const node = el("div", `term-line ${levelClass(line.level)}`.trim());
+    for (const span of spans) {
+      node.append(el("span", span.style === "cmd" ? "tok-cmd" : "", String(span.text ?? "")));
+    }
+    return node;
+  }
+
   _scrollToBottom() {
     this.log.scrollTop = this.log.scrollHeight;
   }
@@ -235,7 +246,12 @@ export class Terminal {
     }
     if (matches.length > 1) {
       if (this.tabPending === value) {
-        this._append(this._lineNode(matches.join("   "), "candidates"));
+        const node = el("div", "term-line candidates");
+        matches.forEach((m, i) => {
+          if (i > 0) node.append(document.createTextNode("   "));
+          node.append(el("span", "tok-cmd", m));
+        });
+        this._append(node);
         this.tabPending = null;
       } else {
         this.tabPending = value;
@@ -271,9 +287,7 @@ export class Terminal {
       const result = await this.execute(line);
       if (result && result.clear) this.clear();
       const lines = (result && result.lines) || [];
-      for (const l of lines) {
-        this._append(this._lineNode(String(l.text ?? ""), levelClass(l.level)));
-      }
+      for (const l of lines) this._append(this._outputNode(l));
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
       this._append(this._lineNode(msg, "lvl-error"));

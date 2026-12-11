@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -25,10 +26,59 @@ class Level(StrEnum):
     ERROR = "error"
 
 
+class Style(StrEnum):
+    CMD = "cmd"  # a command the user can type: shown in its own colour
+
+
+@dataclass(frozen=True)
+class Span:
+    """A piece of a line with its own style (None = the line's colour)."""
+
+    text: str
+    style: Style | None = None
+
+
+def cmd(text: str) -> Span:
+    return Span(text, Style.CMD)
+
+
+_BACKTICKS = re.compile(r"`([^`]+)`")
+
+
+def spans_from_backticks(text: str) -> tuple[Span, ...]:
+    """`status` in a message becomes a CMD span (without the backticks). No backticks: ()."""
+    if "`" not in text:
+        return ()
+    spans: list[Span] = []
+    pos = 0
+    for match in _BACKTICKS.finditer(text):
+        if match.start() > pos:
+            spans.append(Span(text[pos : match.start()]))
+        spans.append(cmd(match.group(1)))
+        pos = match.end()
+    if not spans:
+        return ()
+    if pos < len(text):
+        spans.append(Span(text[pos:]))
+    return tuple(spans)
+
+
 @dataclass(frozen=True)
 class Line:
+    """``text`` is the plain version (backticks kept); ``spans``, when present, is the
+    styled version for terminals that can colour parts of a line."""
+
     level: Level
     text: str
+    spans: tuple[Span, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        data: dict[str, Any] = {"level": self.level.value, "text": self.text}
+        if self.spans:
+            data["spans"] = [
+                {"text": s.text, "style": s.style.value if s.style else None} for s in self.spans
+            ]
+        return data
 
 
 @dataclass
@@ -41,7 +91,16 @@ class ConsoleOutput:
     def add(self, level: Level | str, text: str) -> ConsoleOutput:
         # Multi-line text becomes several lines with the same level.
         level = Level(level)  # also validates plain strings like "warn"
-        self.lines.extend(Line(level, part) for part in text.split("\n"))
+        self.lines.extend(
+            Line(level, part, spans_from_backticks(part)) for part in text.split("\n")
+        )
+        return self
+
+    def parts(self, level: Level | str, *parts: str | Span) -> ConsoleOutput:
+        """One line built from plain strings and styled spans, e.g.
+        ``out.parts(Level.INFO, "usage: ", cmd("status"))``."""
+        spans = tuple(p if isinstance(p, Span) else Span(p) for p in parts)
+        self.lines.append(Line(Level(level), "".join(s.text for s in spans), spans))
         return self
 
     def info(self, text: str) -> ConsoleOutput:
@@ -66,10 +125,7 @@ class ConsoleOutput:
         return "\n".join(line.text for line in self.lines)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "lines": [{"level": line.level.value, "text": line.text} for line in self.lines],
-            "clear": self.clear,
-        }
+        return {"lines": [line.to_dict() for line in self.lines], "clear": self.clear}
 
 
 class UsageError(Exception):

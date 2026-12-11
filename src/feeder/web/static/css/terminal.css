@@ -89,3 +89,6 @@
 @media (prefers-reduced-motion: reduce) {
   .terminal.busy .term-prompt { animation: none; opacity: .5; }
 }
+
+/* commands inside output lines (help, usage, `backticked` hints): distinct from the text */
+.terminal .tok-cmd { color: var(--accent); font-weight: 600; }

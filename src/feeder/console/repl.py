@@ -8,20 +8,31 @@ import sys
 import threading
 from collections.abc import Callable
 
-from feeder.console.base import ConsoleOutput, Level
+from feeder.console.base import ConsoleOutput, Level, Style
 from feeder.console.console import Console
 from feeder.core.lifecycle import Service
 
 COLORS = {Level.INFO: "", Level.OK: "\033[32m", Level.WARN: "\033[33m", Level.ERROR: "\033[31m"}
 RESET = "\033[0m"
+CMD_COLOR = "\033[36m"  # cyan
 PROMPT = "feeder> "
 
 
 def render(output: ConsoleOutput, color: bool = True) -> str:
     lines = []
     for line in output.lines:
-        prefix = COLORS[line.level] if color else ""
-        lines.append(f"{prefix}{line.text}{RESET if prefix else ''}")
+        if not color:
+            lines.append(line.text)
+            continue
+        prefix = COLORS[line.level]
+        if line.spans:
+            body = "".join(
+                f"{CMD_COLOR}{s.text}{RESET}{prefix}" if s.style is Style.CMD else s.text
+                for s in line.spans
+            )
+        else:
+            body = line.text
+        lines.append(f"{prefix}{body}{RESET}" if prefix or line.spans else body)
     return "\n".join(lines)
 
 

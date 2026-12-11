@@ -38,7 +38,7 @@ class StmSimulator:
     """Behavioural model of the STM32 firmware.
 
     ``queue_capacity`` counts every unfinished portion, INCLUDING the one currently running
-    (the firmware docs are ambiguous: "3 portions fit in the queue"). With the default 3, the
+    (confirmed on the real STM: the 4th quick CMD_SPIN gets NACK 3). With the default 3, the
     running portion plus two waiting ones fill it and the next CMD_SPIN gets NACK 3.
     """
 

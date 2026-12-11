@@ -780,6 +780,11 @@ Ten sam kod `vision/pipeline.py` działa w obu trybach; różni się tylko źró
 
 Każdy etap kończy się działającym, przetestowanym kodem.
 
+**Stan (2026-12-11):** etapy 0–9 zrobione i sprawdzone na sprzęcie (Pi 5, STM32, kamera ov5647,
+dostęp z telefonu przez Tailscale). Do zrobienia: etap 10 (analiza obrazu). Drobne otwarte sprawy:
+czujniki wysyłają na razie surowe ADC (kalibracja do mm po stronie firmware). Sprawdzone na
+sprzęcie: limit 3 porcji w kolejce obejmuje porcję w trakcie (czwarty `CMD_SPIN` dostaje NACK 3).
+
 | # | Etap | Zawartość | Gotowe, gdy |
 |---|---|---|---|
 | 0 | Szkielet | `pyproject.toml`, struktura pakietu, `Settings`, logowanie, `Application` z pustym start/stop, `pytest`, `ruff` | `python -m feeder --sim` startuje i kończy się czysto na Ctrl+C |
@@ -796,7 +801,7 @@ Każdy etap kończy się działającym, przetestowanym kodem.
 
 Lista kontrolna etapu 8 (sprzęt):
 - `link` pokazuje STATUS co 1 s, zero błędów CRC przez 10 minut;
-- `cmd spin` → silnik robi jedną porcję; kilka `cmd spin` szybko po sobie → po zapełnieniu kolejki NACK 3 (sprawdzić, czy limit 3 porcji obejmuje porcję w trakcie; symulator zakłada, że tak);
+- `cmd spin` → silnik robi jedną porcję; 4 × `cmd spin` szybko po sobie → czwarty dostaje NACK 3 (limit 3 porcji obejmuje porcję w trakcie; potwierdzone na sprzęcie);
 - `cmd stop` w trakcie porcji zatrzymuje silnik;
 - reset STM przyciskiem NRST → w ciągu kilku sekund konfiguracja i czas wracają;
 - zatrzymanie aplikacji na > 5 s → STM pokazuje `NO_HB`, po starcie wraca do `WAITING`;

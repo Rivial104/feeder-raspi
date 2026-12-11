@@ -131,7 +131,7 @@ Komendy wpisujesz w terminalu na stronie (albo w trybie B). „Restart aplikacji
 | 3 | `link` po 10 min | `CRC errors 0`, `STATUS lost` 0 lub bliskie 0 |
 | 4 | `cmd spin` (albo przycisk FEED) | silnik robi jedną porcję; w logu `feeding started (manual)`, potem `feeding finished after N s` |
 | 5 | `config rev 0.5`, potem `cmd spin` | w logu `SET_REVOLUTION 0.50 ... ACK`; porcja o połowę krótsza |
-| 6 | szybko 4 × `cmd spin` (strzałka ↑ + Enter) | **[odeślij]** która z kolei dostaje `NACK ... BUSY`: 4. (limit 3 obejmuje porcję w trakcie) czy 5. |
+| 6 | szybko 4 × `cmd spin` (strzałka ↑ + Enter), potem `cmd stop` | czwarty dostaje `NACK ... BUSY` (limit 3 porcji obejmuje porcję w trakcie; potwierdzone) |
 | 7 | `cmd stop` w trakcie porcji | silnik staje, kolejka pusta |
 | 8 | reset STM przyciskiem NRST | w logu ostrzeżenie o resecie, w ciągu ~2 s konfiguracja i czas wysłane ponownie, `status` → `sync ok` |
 | 9 | odłącz przewód Pi TX → STM RX (pin 8 ↔ PA10) na ≥ 6 s, potem podłącz | STM przestaje słyszeć heartbeat: w logu `STM reports NO_HB`, panel stanu pokazuje NO HEARTBEAT; po podłączeniu `STM hears the Raspberry Pi again` |
@@ -197,7 +197,6 @@ STM i `sudo systemctl start feeder`.
 ## 10. Co odesłać
 
 - wynik `--check` (punkt 4), jeśli był w nim `FAIL`,
-- odpowiedź na punkt 6 (limit kolejki),
 - wyjście komend `link` i `camera` po kilku minutach pracy,
 - wszystkie linie `WARNING` / `ERROR` z `journalctl -u feeder`,
 - punkt 14 (kolory) i 17 (CPU, temperatura),

@@ -8,7 +8,14 @@ import shlex
 from collections.abc import Iterable
 from typing import Any
 
-from feeder.console.base import CommandContext, ConsoleCommand, ConsoleOutput, UsageError
+from feeder.console.base import (
+    CommandContext,
+    ConsoleCommand,
+    ConsoleOutput,
+    Level,
+    UsageError,
+    cmd,
+)
 from feeder.domain.config_store import ConfigError
 from feeder.domain.service import ClockNotSynchronizedError, FeederService, GuardWindowError
 from feeder.protocol.messages import CommandValidationError
@@ -85,7 +92,7 @@ class Console:
             out = ConsoleOutput()
             if str(exc):
                 out.error(str(exc))
-            return out.info(f"usage: {command.usage or command.name}")
+            return out.parts(Level.INFO, "usage: ", cmd(command.usage or command.name))
         except USER_ERRORS as exc:
             return ConsoleOutput().error(str(exc))
         except Exception as exc:
