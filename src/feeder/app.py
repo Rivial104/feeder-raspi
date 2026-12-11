@@ -38,7 +38,7 @@ class Application:
 
     def _build(self) -> list[Service]:
         # start() goes top to bottom, stop() bottom to top: subscribers start before the
-        # link produces the first STATUS. Camera and web are added in later stages.
+        # link produces the first STATUS; the web server starts last. Camera: stage 6.
         settings = self.settings
         s = settings.serial
         link = StmLink(
@@ -57,7 +57,23 @@ class Application:
         self.link = link
         self.service = FeederService(link, store, reconciler, state, clock, self.event_log)
         self.console = Console(self.service)
-        return [reconciler, state, link]
+        web = self._build_web()
+        return [reconciler, state, link, web]
+
+    def _build_web(self) -> Service:
+        from feeder.web.server import WebContext, WebServer, create_app
+
+        host, port = self.settings.web.host, self.settings.web.port
+        ctx = WebContext(
+            service=self.service,
+            console=self.console,
+            bus=self.bus,
+            events=self.event_log,
+            # Tailscale identity headers can be trusted only behind `tailscale serve`,
+            # i.e. when nothing but localhost can reach the server.
+            trust_identity_headers=host in ("127.0.0.1", "localhost", "::1"),
+        )
+        return WebServer(create_app(ctx), host, port)
 
     def _build_transport(self) -> Transport:
         if self.settings.simulate:

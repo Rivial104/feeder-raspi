@@ -36,8 +36,9 @@ class ConsoleOutput:
     lines: list[Line] = field(default_factory=list)
     clear: bool = False  # ask the terminal to clear the screen
 
-    def add(self, level: Level, text: str) -> ConsoleOutput:
+    def add(self, level: Level | str, text: str) -> ConsoleOutput:
         # Multi-line text becomes several lines with the same level.
+        level = Level(level)  # also validates plain strings like "warn"
         self.lines.extend(Line(level, part) for part in text.split("\n"))
         return self
 

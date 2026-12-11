@@ -6,7 +6,7 @@ import pytest
 
 from feeder.app import Application
 from feeder.core.lifecycle import Service
-from feeder.settings import Settings, StorageSettings
+from feeder.settings import Settings, StorageSettings, WebSettings
 
 
 class Recorder(Service):
@@ -53,7 +53,11 @@ async def test_sim_mode_link_comes_up(caplog, tmp_path):
     from feeder.link.stm_link import LinkState
 
     settings = Settings.load(simulate=True)
-    settings = dataclasses.replace(settings, storage=StorageSettings(data_dir=tmp_path))
+    settings = dataclasses.replace(
+        settings,
+        storage=StorageSettings(data_dir=tmp_path),
+        web=WebSettings(port=0),  # any free port
+    )
     app = Application(settings)
     await app.start()
     try:

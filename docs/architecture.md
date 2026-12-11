@@ -507,11 +507,12 @@ Protokół WebSocket (JSON):
 ```jsonc
 // serwer → klient
 {"type": "hello",   "state": {...}, "events": [...], "commands": ["help", "status", ...]}
-{"type": "status",  "data": {...}}            // co ~1 s
-{"type": "link",    "data": {"state": "CONNECTED", ...}}
+{"type": "state",   "data": {...}}            // pełny stan (jak GET /api/state) przy STATUS (~1 s),
+                                              // zmianie stanu łącza i zmianie konfiguracji
+{"type": "event",   "data": {"ts": "...", "level": "warn", "source": "reconciler", "message": "...", "actor": null}}
+{"type": "console", "id": 7, "lines": [{"level": "ok", "text": "SPIN: ACK (seq 142, 1 send)"}], "clear": false}
+{"type": "error",   "message": "..."}         // zła wiadomość od klienta; sesja trwa dalej
 {"type": "vision",  "data": {"boxes": [...], "visit": {...}}}   // (później) nakładka na obraz
-{"type": "event",   "data": {"ts": "...", "level": "warn", "source": "reconciler", "msg": "..."}}
-{"type": "console", "id": 7, "lines": [{"level": "ok", "text": "ACK (seq 142)"}]}
 
 // klient → serwer
 {"type": "console", "id": 7, "line": "cmd spin"}
