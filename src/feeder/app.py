@@ -1,0 +1,87 @@
+"""Application: the composition root. Builds components and runs their lifecycle."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from feeder.core.eventlog import EventLog
+from feeder.core.events import EventBus
+from feeder.core.lifecycle import Service
+from feeder.link.stm_link import StmLink
+from feeder.link.transport import Transport
+from feeder.settings import Settings
+
+log = logging.getLogger(__name__)
+
+
+class Application:
+    """Owns every Service; starts them bottom-up and stops them top-down."""
+
+    def __init__(self, settings: Settings, services: list[Service] | None = None) -> None:
+        self.settings = settings
+        self.bus = EventBus()
+        self.event_log = EventLog(self.bus)
+        self.link: StmLink | None = None
+        self._log_handler: logging.Handler | None = None
+        self._services: list[Service] = services if services is not None else self._build()
+        self._started: list[Service] = []
+        self._stop_requested = asyncio.Event()
+
+    def _build(self) -> list[Service]:
+        # Order matters: start() goes top to bottom, stop() bottom to top.
+        # Domain, camera and web are added in later stages.
+        s = self.settings.serial
+        self.link = StmLink(
+            self._build_transport(),
+            self.bus,
+            reply_timeout=s.reply_timeout_ms / 1000,
+            max_attempts=s.max_attempts,
+            heartbeat_interval=s.heartbeat_interval_s,
+        )
+        return [self.link]
+
+    def _build_transport(self) -> Transport:
+        if self.settings.simulate:
+            from feeder.link.sim_transport import SimTransport
+            from feeder.sim.stm_simulator import StmSimulator
+
+            return SimTransport(StmSimulator())
+        from feeder.link.serial_transport import SerialTransport
+
+        return SerialTransport(self.settings.serial.port, self.settings.serial.baudrate)
+
+    async def start(self) -> None:
+        self.bus.bind(asyncio.get_running_loop())
+        self._log_handler = self.event_log.logging_handler(logging.INFO)
+        logging.getLogger("feeder").addHandler(self._log_handler)
+        for service in self._services:
+            log.info("starting %s", service.name)
+            await service.start()
+            self._started.append(service)
+
+    async def stop(self) -> None:
+        while self._started:
+            service = self._started.pop()
+            log.info("stopping %s", service.name)
+            try:
+                await service.stop()
+            except Exception:
+                log.exception("error while stopping %s", service.name)
+        if self._log_handler is not None:
+            logging.getLogger("feeder").removeHandler(self._log_handler)
+            self._log_handler = None
+
+    def request_stop(self) -> None:
+        self._stop_requested.set()
+
+    async def run(self) -> None:
+        """Start everything, wait for request_stop(), then stop everything."""
+        try:
+            await self.start()
+            mode = "simulation" if self.settings.simulate else "hardware"
+            log.info("feeder running (%s mode)", mode)
+            await self._stop_requested.wait()
+        finally:
+            await self.stop()
+            log.info("feeder stopped")

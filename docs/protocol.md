@@ -1,0 +1,70 @@
+# Protokół Raspi <--> STM32
+
+Raspi wysyła komendy, STM je wykonuje i co sekundę odsyła swój stan.
+
+- UART 57600 8N1
+- protokół binarny, liczby little-endian, `float` = 4 B, CRC-16
+
+## Ramka
+
+| SOF | TYPE | SEQ | LEN | PAYLOAD | CRC |
+|---|---|---|---|---|---|
+| `0xAA` | 1 B | 1 B | 1 B | `LEN` B (max 32) | 2 B |
+
+- **SEQ**: numer komendy. Raspi zwiększa go o 1 przy każdej nowej komendzie, a STM odsyła ten sam numer w ACK/NACK.
+  `STATUS` ma własny licznik STM (+1 przy każdym wysłaniu), żeby Raspi widziało zgubione ramki.
+- **CRC**: liczone od `TYPE` do końca `PAYLOAD`.
+
+## Wiadomości
+
+| TYPE | Nazwa | Kierunek | Payload |
+|---|---|---|---|
+| 0 | `HEARTBEAT` | Raspi → STM | — |
+| 1 | `STATUS` | STM → Raspi | patrz niżej |
+| 2 | `ACK` | STM → Raspi | — |
+| 3 | `NACK` | STM → Raspi | `u8` kod błędu |
+| 4 | `TIME_SYNC` | Raspi → STM | `HH MM SS` (3 × `u8`) |
+| 10 | `CMD_SPIN` | Raspi → STM | — (podaj jedną porcję) |
+| 11 | `CMD_SET_REVOLUTION` | Raspi → STM | `f32` obroty na porcję |
+| 12 | `CMD_SET_FEED_TIMES` | Raspi → STM | 3 × `HH MM SS` (rano, południe, popołudnie) |
+| 13 | `CMD_STOP` | Raspi → STM | — |
+
+**STATUS** (25 B):
+
+| Pole | Typ |
+|---|---|
+| `logic_state` | `u8` (0 WAITING, 1 FEEDING, 2 EMPTY, 3 NO_HB) |
+| `time` | 3 × `u8` |
+| `feed_times` | 9 × `u8` |
+| `revolution` | `f32` |
+| `sensors` | 4 × `u16` [mm] |
+
+**Kody NACK:** 1 = zła wiadomość (typ, którego STM nie przyjmuje, lub zła długość), 2 = zła wartość, 3 = zajęty (kolejka karmień pełna).
+
+`CMD_SPIN` to dodatkowa porcja, niezależna od harmonogramu. Jeśli silnik już pracuje, porcja czeka w kolejce i rusza zaraz po bieżącej. `CMD_STOP` zatrzymuje silnik i czyści kolejkę.
+
+## Zasady ogólne
+
+1. Każda komenda (`TIME_SYNC` i `CMD_*`) dostaje odpowiedź ACK albo NACK.
+2. Brak odpowiedzi w ciągu 200 ms: Raspi ponawia komendę z **tym samym** SEQ. Łącznie najwyżej 3 wysłania (pierwsze + 2 ponowienia).
+3. STM pamięta SEQ, typ i odpowiedź na ostatnią komendę. Jeśli dostanie ją ponownie (ten sam SEQ i typ), odsyła tę samą odpowiedź, ale komendy nie wykonuje drugi raz.
+   Po 5 s bez żadnej ramki STM zapomina ostatnią komendę (Raspi mogło się zrestartować i zacząć SEQ od nowa).
+4. Ramkę ze złym CRC STM ignoruje i nic nie odpowiada.
+5. Raspi wysyła `HEARTBEAT` co 1 s. Jeśli przez 5 s nie przyjdzie żadna ramka, STM przechodzi w `NO_HB`.
+6. STM wysyła `STATUS` co 1 s.
+
+## Odbiór
+
+Parser czyta bajt po bajcie i
+czeka na `0xAA`, potem czyta `TYPE SEQ LEN`, potem `LEN` bajtów payloadu i 2 bajty CRC.
+Jeśli `LEN > 32`, CRC się nie zgadza albo przerwa między bajtami przekroczy 50 ms, wraca do czekania na `0xAA`.
+
+## Przykładowe ramki
+
+| Opis | Bajty |
+|---|---|
+| `HEARTBEAT`, SEQ 1 | `AA 00 01 00 AD FF` |
+| `TIME_SYNC` 12:34:56, SEQ 2 | `AA 04 02 03 0C 22 38 50 75` |
+| `CMD_SET_REVOLUTION` 1.5, SEQ 3 | `AA 0B 03 04 00 00 C0 3F EF 2C` |
+| `ACK`, SEQ 3 | `AA 02 03 00 AF F7` |
+| `CMD_SPIN`, SEQ 4 | `AA 0A 04 00 99 C7` |

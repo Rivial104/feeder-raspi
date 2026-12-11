@@ -1,0 +1,28 @@
+# Ustawienia aplikacji. Na Raspi: /etc/feeder/feeder.toml
+# Brakujące klucze przyjmują wartości domyślne z src/feeder/settings.py.
+
+[serial]
+port = "/dev/ttyAMA0"       # Pi 5: UART0 na GPIO14/15 (dtparam=uart0=on)
+baudrate = 57600
+reply_timeout_ms = 200
+max_attempts = 3            # łączna liczba wysłań (pierwsze + 2 ponowienia)
+heartbeat_interval_s = 1.0
+
+[camera]
+backend = "picamera2"       # picamera2 | fake
+fps = 15
+main_size = [1920, 1080]    # analiza, zdjęcia
+lores_size = [640, 360]     # podgląd, detekcja ruchu
+preview_fps = 10
+jpeg_quality = 75
+
+[web]
+host = "127.0.0.1"
+port = 8080
+
+[storage]
+data_dir = "/var/lib/feeder"
+
+[vision]                    # (później)
+enabled = false
+mode = "local"              # local | remote
