@@ -62,6 +62,7 @@ class FeederState(Service):
         self._last_spin_ack: float | None = None
         self._last_spin_reverse = False
         self._feeding_since: float | None = None
+        self._unjam_since: float | None = None
         self._previous: LogicState | None = None
         self._unsubscribe: list[Callable[[], None]] = []
 
@@ -98,11 +99,18 @@ class FeederState(Service):
                 kind = "manual, reverse" if self._last_spin_reverse else "manual"
             self._events.info("feeder", f"feeding started ({kind})")
         elif previous is LogicState.FEEDING:
-            took = (
-                "" if self._feeding_since is None else f" after {now - self._feeding_since:.0f} s"
-            )
-            self._events.info("feeder", f"feeding finished{took}")
+            took = _took(self._feeding_since, now)
+            if state is LogicState.UNJAMMING:  # the STM drops the running portion
+                self._events.warn("feeder", f"feeding interrupted{took}: portion not finished")
+            else:
+                self._events.info("feeder", f"feeding finished{took}")
             self._feeding_since = None
+        if state is LogicState.UNJAMMING:
+            self._unjam_since = now
+            self._events.info("feeder", "unjamming started")
+        elif previous is LogicState.UNJAMMING:
+            self._events.info("feeder", f"unjamming finished{_took(self._unjam_since, now)}")
+            self._unjam_since = None
         if state is LogicState.NO_HB:
             self._events.warn("feeder", "STM reports NO_HB: it does not hear the Raspberry Pi")
         elif previous is LogicState.NO_HB:
@@ -125,3 +133,7 @@ class FeederState(Service):
             },
             "next_feeding": next_feeding(config.feed_times, now),
         }
+
+
+def _took(since: float | None, now: float) -> str:
+    return "" if since is None else f" after {now - since:.0f} s"

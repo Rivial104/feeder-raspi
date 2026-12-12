@@ -8,6 +8,7 @@ const CHIP_COUNT = 3;
 const BADGES = {
   WAITING: { text: "WAITING", cls: "st-waiting" },
   FEEDING: { text: "FEEDING", cls: "st-feeding" },
+  UNJAMMING: { text: "UNJAMMING", cls: "st-unjam" },
   NO_HB: { text: "NO HEARTBEAT", cls: "st-nohb" },
   EMPTY: { text: "EMPTY", cls: "st-empty" },
 };

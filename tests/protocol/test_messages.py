@@ -20,6 +20,7 @@ from feeder.protocol.messages import (
     StatusMessage,
     Stop,
     TimeSync,
+    Unjam,
     parse_nack_code,
 )
 from feeder.protocol.parser import FrameParser
@@ -34,6 +35,7 @@ COMMAND_FRAMES: list[tuple[Command, int, str]] = [
     (Spin(SpinDirection.REVERSE), 5, "AA 0A 05 01 01 8B 24"),
     (Spin(SpinDirection.FORWARD, 3), 6, "AA 0A 06 02 00 03 38 2E"),
     (Spin(SpinDirection.REVERSE, 2), 7, "AA 0A 07 02 01 02 9C 7B"),
+    (Unjam(60), 8, "AA 0E 08 02 3C 00 FF 75"),
     (
         SetFeedTimes((T(8), T(13), T(18))),
         5,
@@ -146,3 +148,15 @@ def test_spin_sequences_validated(bad) -> None:
 def test_set_revolution_must_be_whole_1_to_10(bad) -> None:
     with pytest.raises(CommandValidationError):
         SetRevolution(bad).to_frame(1)
+
+
+@pytest.mark.parametrize("bad", [0, 601, -1, True, 1.5])
+def test_unjam_seconds_validated(bad) -> None:
+    with pytest.raises(CommandValidationError):
+        Unjam(bad).to_frame(1)
+
+
+def test_unjam_describe_and_unjamming_state() -> None:
+    assert Unjam(600).describe() == "UNJAM 600 s"
+    assert Unjam(600).payload() == bytes([0x58, 0x02])
+    assert LogicState(4) is LogicState.UNJAMMING

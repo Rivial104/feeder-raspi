@@ -13,6 +13,7 @@ LINES = [
     "cmd spin",
     "cmd spin -1",
     "cmd spin 3",
+    "cmd unjam 30",
     "cmd stop",
     "cmd sync --force",
     "config",

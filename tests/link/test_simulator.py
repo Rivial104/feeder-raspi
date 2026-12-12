@@ -393,3 +393,43 @@ async def test_stop_cancels_task(make_rig):
     count = len(rig.raw)
     await asyncio.sleep(0.15)
     assert len(rig.raw) == count
+
+
+async def test_unjam_values_and_length(make_rig):
+    rig = await make_rig()
+    for seq, seconds in enumerate((0, 601), start=1):
+        assert await rig.cmd(MsgType.CMD_UNJAM, seq, struct.pack("<H", seconds)) == nack(seq, 2)
+    assert await rig.cmd(MsgType.CMD_UNJAM, 3, b"\x3c") == nack(3, 1)
+    assert not rig.sim.unjamming
+    assert (await rig.cmd(MsgType.CMD_UNJAM, 4, struct.pack("<H", 600))).type == MsgType.ACK
+    assert rig.sim.unjamming
+    assert rig.sim.logic_state is LogicState.UNJAMMING
+
+
+async def test_unjam_aborts_running_portion_then_runs_the_queue(make_rig):
+    rig = await make_rig(seconds_per_revolution=100.0, time_scale=10.0)
+    await rig.cmd(MsgType.CMD_SPIN, 1)
+    await rig.cmd(MsgType.CMD_SPIN, 2)
+    assert rig.sim.queue_length == 2
+    await rig.cmd(MsgType.CMD_UNJAM, 3, struct.pack("<H", 1))  # 0.1 s of real time
+    assert rig.sim.queue_length == 1  # the running portion is dropped, not resumed
+    assert not rig.sim.motor_running
+    assert rig.sim.logic_state is LogicState.UNJAMMING
+    await rig.cmd(MsgType.CMD_SPIN, 4)  # accepted while unjamming, waits in the queue
+    assert rig.sim.queue_length == 2
+    await asyncio.sleep(0.3)
+    assert not rig.sim.unjamming
+    assert rig.sim.motor_running
+    assert rig.sim.logic_state is LogicState.FEEDING
+    assert rig.sim.portions_started == 2
+
+
+async def test_unjam_again_restarts_time_and_stop_ends_it(make_rig):
+    rig = await make_rig(time_scale=10.0)
+    await rig.cmd(MsgType.CMD_UNJAM, 1, struct.pack("<H", 2))
+    await asyncio.sleep(0.1)
+    await rig.cmd(MsgType.CMD_UNJAM, 2, struct.pack("<H", 2))
+    assert rig.sim._unjam_remaining == pytest.approx(2.0, abs=0.3)
+    await rig.cmd(MsgType.CMD_STOP, 3)
+    assert not rig.sim.unjamming
+    assert rig.sim.logic_state is LogicState.WAITING

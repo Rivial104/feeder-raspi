@@ -11,7 +11,7 @@ from feeder.console.commands.config import ConfigCommand
 from feeder.console.commands.help import HelpCommand
 from feeder.console.console import Console
 from feeder.link.stm_link import Outcome
-from feeder.protocol.messages import NackCode, Spin, SpinDirection, Stop, TimeSync
+from feeder.protocol.messages import NackCode, Spin, SpinDirection, Stop, TimeSync, Unjam
 
 
 @pytest.fixture(autouse=True)
@@ -100,6 +100,21 @@ async def test_cmd_spin_bad_count(rig, line):
     out = await rig.run(line)
     assert out.lines[0].level is Level.ERROR
     assert "negative for backwards" in out.text
+    assert rig.link.sent == []
+
+
+@pytest.mark.parametrize(("line", "seconds"), [("cmd unjam", 60), ("cmd unjam 600", 600)])
+async def test_cmd_unjam(rig, line, seconds):
+    out = await rig.run(line)
+    assert levels(out) == [Level.OK]
+    assert rig.link.sent == [Unjam(seconds)]
+
+
+@pytest.mark.parametrize("line", ["cmd unjam 0", "cmd unjam 601", "cmd unjam x", "cmd unjam 1 2"])
+async def test_cmd_unjam_bad_time(rig, line):
+    out = await rig.run(line)
+    assert out.lines[0].level is Level.ERROR
+    assert "1-600" in out.text
     assert rig.link.sent == []
 
 

@@ -21,6 +21,7 @@ class MsgType(IntEnum):
     CMD_SET_REVOLUTION = 11
     CMD_SET_FEED_TIMES = 12
     CMD_STOP = 13
+    CMD_UNJAM = 14
 
 
 def crc16(data: bytes) -> int:

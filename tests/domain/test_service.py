@@ -14,7 +14,7 @@ from feeder.domain.service import (
 )
 from feeder.domain.state import FeederState
 from feeder.link.stm_link import CommandResult, Outcome
-from feeder.protocol.messages import Spin, SpinDirection, Stop, TimeSync
+from feeder.protocol.messages import Spin, SpinDirection, Stop, TimeSync, Unjam
 
 T = dt.time
 
@@ -84,6 +84,15 @@ async def test_reverse_spin_logs_info_with_actor(env):
     (entry,) = env.entries()
     assert entry.actor == "alice"
     assert entry.message.startswith("reverse spin: SPIN reverse: ACK")
+
+
+async def test_unjam_logs_info_with_actor(env):
+    result = await env.service.unjam(90, "carol")
+    assert result.ok
+    assert env.link.sent == [Unjam(90)]
+    (entry,) = env.entries()
+    assert entry.actor == "carol"
+    assert entry.message.startswith("unjam: UNJAM 90 s: ACK")
 
 
 async def test_spin_timeout_warns_and_does_not_resend(env):

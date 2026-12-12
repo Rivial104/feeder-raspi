@@ -254,3 +254,25 @@ async def test_snapshot_with_status_and_unsynced_clock(env):
     snap = env.state.snapshot()
     assert snap["stm"] == status_to_dict(status)
     assert snap["clock"]["ntp_synchronized"] is False
+
+
+async def test_unjamming_logged_with_duration(env):
+    env.status(LogicState.WAITING)
+    env.status(LogicState.UNJAMMING)
+    env.clock.advance(30)
+    env.status(LogicState.WAITING)
+    assert env.entries() == [
+        ("info", "unjamming started"),
+        ("info", "unjamming finished after 30 s"),
+    ]
+
+
+async def test_unjam_interrupting_a_portion_warns(env):
+    env.status(LogicState.WAITING)
+    env.status(LogicState.FEEDING)
+    env.clock.advance(4)
+    env.status(LogicState.UNJAMMING)
+    assert env.entries()[1:] == [
+        ("warn", "feeding interrupted after 4 s: portion not finished"),
+        ("info", "unjamming started"),
+    ]

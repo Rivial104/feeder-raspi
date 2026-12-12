@@ -20,6 +20,7 @@ from feeder.protocol.messages import (
     SpinDirection,
     Stop,
     TimeSync,
+    Unjam,
 )
 
 
@@ -90,6 +91,12 @@ class FeederService:
     async def stop(self, actor: str | None = None) -> CommandResult:
         result = await self._link.send(Stop())
         self._events.info("feeder", f"stop: {result.describe()}", actor)
+        return result
+
+    async def unjam(self, seconds: int, actor: str | None = None) -> CommandResult:
+        """Shake the feeder free for ``seconds``; aborts the running portion."""
+        result = await self._link.send(Unjam(seconds))
+        self._events.info("feeder", f"unjam: {result.describe()}", actor)
         return result
 
     async def sync_time(self, actor: str | None = None, *, force: bool = False) -> CommandResult:

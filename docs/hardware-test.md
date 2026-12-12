@@ -135,6 +135,8 @@ Komendy wpisujesz w terminalu na stronie (albo w trybie B). „Restart aplikacji
 | 5 | `config rev 2`, potem `cmd spin` | w logu `SET_REVOLUTION 2 ... ACK`; porcja z 2 sekwencji. `config rev 1.5` daje błąd (tylko liczby całkowite 1–10) |
 | 6 | szybko 4 × `cmd spin` (strzałka ↑ + Enter), potem `cmd stop` | czwarty dostaje `NACK ... BUSY` (limit 3 porcji obejmuje porcję w trakcie; potwierdzone) |
 | 7 | `cmd stop` w trakcie porcji | silnik staje, kolejka pusta |
+| 7b | `cmd unjam 20` | silnik przez ~20 s kręci ⅓ obrotu wstecz, ⅔ do przodu; panel stanu pokazuje UNJAMMING; w logu `unjamming started`, potem `unjamming finished after 20 s` |
+| 7c | `cmd spin`, w trakcie porcji `cmd unjam 10`, potem `cmd stop` przed końcem | w logu `feeding interrupted ...: portion not finished`; `cmd stop` od razu kończy odblokowywanie |
 | 8 | reset STM przyciskiem NRST | w logu ostrzeżenie o resecie, w ciągu ~2 s konfiguracja i czas wysłane ponownie, `status` → `sync ok` |
 | 9 | odłącz przewód Pi TX → STM RX (pin 8 ↔ PA10) na ≥ 6 s, potem podłącz | STM przestaje słyszeć heartbeat: w logu `STM reports NO_HB`, panel stanu pokazuje NO HEARTBEAT; po podłączeniu `STM hears the Raspberry Pi again` |
 | 10 | restart aplikacji i zaraz potem `cmd spin` | porcja wykonana (losowy SEQ na starcie działa) |

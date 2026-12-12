@@ -28,12 +28,13 @@ Raspi wysyła komendy, STM je wykonuje i co sekundę odsyła swój stan.
 | 11 | `CMD_SET_REVOLUTION` | Raspi → STM | `f32` liczba sekwencji na porcję, liczba całkowita 1–10 |
 | 12 | `CMD_SET_FEED_TIMES` | Raspi → STM | 3 × `HH MM SS` (rano, południe, popołudnie) |
 | 13 | `CMD_STOP` | Raspi → STM | — |
+| 14 | `CMD_UNJAM` | Raspi → STM | `u16` czas w sekundach, 1–600 |
 
 **STATUS** (25 B):
 
 | Pole | Typ |
 |---|---|
-| `logic_state` | `u8` (0 WAITING, 1 FEEDING, 2 EMPTY, 3 NO_HB) |
+| `logic_state` | `u8` (0 WAITING, 1 FEEDING, 2 EMPTY, 3 NO_HB, 4 UNJAMMING) |
 | `time` | 3 × `u8` |
 | `feed_times` | 9 × `u8` |
 | `revolution` | `f32` |
@@ -43,7 +44,9 @@ Raspi wysyła komendy, STM je wykonuje i co sekundę odsyła swój stan.
 
 Porcja do przodu to `revolution` sekwencji (albo n z `CMD_SPIN`), a każda sekwencja to ¼ obrotu wstecz i 1 pełny obrót do przodu. Porcja wstecz to tyle samo pełnych obrotów wstecz.
 
-`CMD_SPIN` to dodatkowa porcja, niezależna od harmonogramu. Jeśli silnik już pracuje, porcja czeka w kolejce i rusza zaraz po bieżącej. Kierunek inny niż 0 lub 1 albo n > 10 daje NACK 2. `CMD_STOP` zatrzymuje silnik i czyści kolejkę.
+`CMD_SPIN` to dodatkowa porcja, niezależna od harmonogramu. Jeśli silnik już pracuje, porcja czeka w kolejce i rusza zaraz po bieżącej. Kierunek inny niż 0 lub 1 albo n > 10 daje NACK 2. `CMD_STOP` zatrzymuje silnik, czyści kolejkę i przerywa odblokowywanie.
+
+`CMD_UNJAM` przez zadany czas powtarza ⅓ obrotu wstecz i ⅔ obrotu do przodu. Przerywa bieżącą porcję (nie zostanie dokończona); porcje z kolejki ruszają po odblokowaniu. Czas 0 lub > 600 s daje NACK 2.
 
 ## Zasady ogólne
 
@@ -74,3 +77,4 @@ Jeśli `LEN > 32`, CRC się nie zgadza albo przerwa między bajtami przekroczy 5
 | `CMD_SPIN` wstecz, SEQ 5 | `AA 0A 05 01 01 8B 24` |
 | `CMD_SPIN` do przodu, n = 3, SEQ 6 | `AA 0A 06 02 00 03 38 2E` |
 | `CMD_SPIN` wstecz, n = 2, SEQ 7 | `AA 0A 07 02 01 02 9C 7B` |
+| `CMD_UNJAM` 60 s, SEQ 8 | `AA 0E 08 02 3C 00 FF 75` |

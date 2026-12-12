@@ -20,6 +20,10 @@
   color: #fff; background: var(--accent); border-color: var(--accent);
   animation: status-pulse 1.2s ease-in-out infinite;
 }
+.status .badge.st-unjam {
+  color: #fff; background: var(--warn); border-color: var(--warn);
+  animation: status-pulse 1.2s ease-in-out infinite;
+}
 .status .badge.st-nohb { color: var(--warn); border-color: var(--warn); }
 .status .badge.st-empty { color: var(--error); border-color: var(--error); }
 @keyframes status-pulse {
@@ -27,7 +31,7 @@
   50% { opacity: .55; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .status .badge.st-feeding { animation: none; }
+  .status .badge.st-feeding, .status .badge.st-unjam { animation: none; }
 }
 .status .chips { display: flex; gap: 6px; }
 .status .chip {

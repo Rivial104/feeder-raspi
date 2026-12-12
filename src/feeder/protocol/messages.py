@@ -15,6 +15,7 @@ from feeder.protocol.frame import Frame, MsgType
 STATUS_FORMAT = "<B3B9Bf4H"
 STATUS_SIZE = 25
 MAX_SEQUENCES = 10  # per portion: CMD_SET_REVOLUTION and the optional count in CMD_SPIN
+MAX_UNJAM_SECONDS = 600
 
 FeedTimes = tuple[datetime.time, datetime.time, datetime.time]
 
@@ -32,6 +33,7 @@ class LogicState(IntEnum):
     FEEDING = 1
     EMPTY = 2
     NO_HB = 3
+    UNJAMMING = 4
 
 
 class SpinDirection(IntEnum):
@@ -129,6 +131,30 @@ class Spin(Command):
     def describe(self) -> str:
         text = "SPIN reverse" if self.direction is SpinDirection.REVERSE else "SPIN"
         return f"{text} n={self.sequences}" if self.sequences else text
+
+
+@dataclass(frozen=True)
+class Unjam(Command):
+    """Repeat 1/3 turn back + 2/3 turn forward for ``seconds``.
+
+    Aborts the running portion (not resumed); queued portions start afterwards. A new
+    UNJAM while unjamming restarts the time; CMD_STOP ends it.
+    """
+
+    seconds: int
+
+    msg_type: ClassVar[MsgType] = MsgType.CMD_UNJAM
+
+    def validate(self) -> None:
+        s = self.seconds
+        if isinstance(s, bool) or not isinstance(s, int) or not 1 <= s <= MAX_UNJAM_SECONDS:
+            raise CommandValidationError(f"unjam time must be 1-{MAX_UNJAM_SECONDS} s, got {s!r}")
+
+    def payload(self) -> bytes:
+        return struct.pack("<H", self.seconds)
+
+    def describe(self) -> str:
+        return f"UNJAM {self.seconds} s"
 
 
 @dataclass(frozen=True)

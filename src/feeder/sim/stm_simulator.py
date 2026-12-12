@@ -20,6 +20,7 @@ from collections.abc import Callable
 from feeder.protocol.frame import Frame, MsgType
 from feeder.protocol.messages import (
     MAX_SEQUENCES,
+    MAX_UNJAM_SECONDS,
     LogicState,
     NackCode,
     SpinDirection,
@@ -39,6 +40,7 @@ _COMMANDS = {
     MsgType.CMD_SET_REVOLUTION,
     MsgType.CMD_SET_FEED_TIMES,
     MsgType.CMD_STOP,
+    MsgType.CMD_UNJAM,
 }
 
 
@@ -157,7 +159,13 @@ class StmSimulator:
         return self._motor_remaining > 0
 
     @property
+    def unjamming(self) -> bool:
+        return self._unjam_remaining > 0
+
+    @property
     def logic_state(self) -> LogicState:
+        if self.unjamming:
+            return LogicState.UNJAMMING
         if self.motor_running:
             return LogicState.FEEDING
         if self._now() - self._last_frame_at > self.no_hb_timeout:
@@ -189,6 +197,7 @@ class StmSimulator:
         # Unfinished portions (direction, sequences; 0 = revolution), the running one first.
         self._queue: deque[tuple[SpinDirection, int]] = deque()
         self._motor_remaining = 0.0  # STM seconds
+        self._unjam_remaining = 0.0  # STM seconds
         self._status_seq = 0
         self._next_status_at = now + self.status_interval
         self._last_frame_at = now
@@ -227,6 +236,12 @@ class StmSimulator:
             self._send_status()
 
     def _advance_motor(self, stm_dt: float) -> None:
+        if self._unjam_remaining > 0:
+            self._unjam_remaining -= stm_dt
+            if self._unjam_remaining <= 0:
+                self._unjam_remaining = 0.0
+                self._start_next()  # queued portions run after unjamming
+            return
         if self._motor_remaining <= 0:
             return
         self._motor_remaining -= stm_dt
@@ -236,7 +251,7 @@ class StmSimulator:
             self._start_next()
 
     def _start_next(self) -> None:
-        if self._motor_remaining <= 0 and self._queue:
+        if self._motor_remaining <= 0 and self._unjam_remaining <= 0 and self._queue:
             direction, sequences = self._queue[0]
             turns = sequences or round(self._revolution)  # revolution read when a portion starts
             if direction is SpinDirection.FORWARD:
@@ -300,6 +315,7 @@ class StmSimulator:
             MsgType.CMD_SET_REVOLUTION: 4,
             MsgType.CMD_SET_FEED_TIMES: 9,
             MsgType.CMD_STOP: 0,
+            MsgType.CMD_UNJAM: 2,
         }[mtype]
         if len(payload) != expected and not (mtype == MsgType.CMD_SPIN and len(payload) <= 2):
             return self._nack(seq, NackCode.BAD_MESSAGE)
@@ -334,8 +350,17 @@ class StmSimulator:
             self._feed_times = (times[0], times[1], times[2])
             self._feed_times_set = True
             self._last_minute = self._minute_index()
+        elif mtype == MsgType.CMD_UNJAM:
+            (seconds,) = struct.unpack("<H", payload)
+            if not 1 <= seconds <= MAX_UNJAM_SECONDS:
+                return self._nack(seq, NackCode.BAD_VALUE)
+            if self._motor_remaining > 0:  # the running portion is aborted, not resumed
+                self._motor_remaining = 0.0
+                self._queue.popleft()
+            self._unjam_remaining = float(seconds)  # a new UNJAM restarts the time
         else:  # CMD_STOP
             self._motor_remaining = 0.0
+            self._unjam_remaining = 0.0
             self._queue.clear()
         self.executed.append(mtype)
         log.debug("simulated STM executed %s", mtype.name)

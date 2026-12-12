@@ -177,6 +177,7 @@ classDiagram
         CMD_SET_REVOLUTION=11
         CMD_SET_FEED_TIMES=12
         CMD_STOP=13
+        CMD_UNJAM=14
     }
     class Frame {
         <<dataclass frozen>>
@@ -201,6 +202,7 @@ classDiagram
     class SetRevolution { +revolutions: float }
     class SetFeedTimes { +times: tuple~time~ }
     class Stop
+    class Unjam { +seconds: int }
     class StatusMessage {
         <<dataclass frozen>>
         +seq: int
@@ -222,6 +224,7 @@ classDiagram
     Command <|-- SetRevolution
     Command <|-- SetFeedTimes
     Command <|-- Stop
+    Command <|-- Unjam
 ```
 
 - `crc16(data) = binascii.crc_hqx(data, 0xFFFF)`, `Frame.encode()` składa `AA TYPE SEQ LEN PAYLOAD CRC`.
@@ -299,7 +302,7 @@ Dodatkowo `StmLink` prowadzi `LinkStats`: odebrane ramki, błędy CRC, zgubione 
 
 ### 4.3 `sim`: symulator STM
 
-`StmSimulator` odtwarza zachowanie firmware: STATUS co 1 s z własnym licznikiem SEQ, ACK/NACK, pamięć ostatniej komendy (SEQ + typ) z zapominaniem po 5 s ciszy, kolejka 3 porcji, `NO_HB` po 5 s bez ramek, porcja do przodu trwająca `sekwencje × 1,25 obrotu × 6 s` (10 obr./min; sekwencja = ¼ obrotu wstecz + 1 obrót do przodu), porcja wstecz `n × 6 s`, `CMD_SPIN` z 0–2 B payloadu (kierunek 0/1, `n` 0–10; inaczej NACK 2), `CMD_SET_REVOLUTION` tylko liczba całkowita 1–10, zegar od `00:00:00` do pierwszego `TIME_SYNC`.
+`StmSimulator` odtwarza zachowanie firmware: STATUS co 1 s z własnym licznikiem SEQ, ACK/NACK, pamięć ostatniej komendy (SEQ + typ) z zapominaniem po 5 s ciszy, kolejka 3 porcji, `NO_HB` po 5 s bez ramek, porcja do przodu trwająca `sekwencje × 1,25 obrotu × 6 s` (10 obr./min; sekwencja = ¼ obrotu wstecz + 1 obrót do przodu), porcja wstecz `n × 6 s`, `CMD_SPIN` z 0–2 B payloadu (kierunek 0/1, `n` 0–10; inaczej NACK 2), `CMD_SET_REVOLUTION` tylko liczba całkowita 1–10, `CMD_UNJAM` 1–600 s (stan `UNJAMMING`, przerywa bieżącą porcję, kolejka rusza po nim, `CMD_STOP` go kończy), zegar od `00:00:00` do pierwszego `TIME_SYNC`.
 Ma też „zakłócenia” sterowane z testów: gubienie N-tej odpowiedzi, psucie CRC, reset (utrata konfiguracji).
 
 Uruchamiany na dwa sposoby:
@@ -476,7 +479,8 @@ Zestaw komend:
 | `cmd spin` | dodatkowa porcja (`CMD_SPIN`), tyle sekwencji, ile `config rev` |
 | `cmd spin N` | porcja do przodu z `N` sekwencji (1–10), tylko ten raz (`CMD_SPIN` z kierunkiem 0 i `n = N`) |
 | `cmd spin -N` | `N` pełnych obrotów wstecz (1–10), np. do odblokowania podajnika. Przycisk FEED i harmonogram zawsze kręcą do przodu |
-| `cmd stop` | zatrzymanie silnika i czyszczenie kolejki (`CMD_STOP`) |
+| `cmd unjam [S]` | odblokowanie podajnika przez `S` s (1–600, domyślnie 60): ⅓ obrotu wstecz, ⅔ do przodu (`CMD_UNJAM`). Przerywa bieżącą porcję, sypie trochę karmy; STATUS pokazuje `UNJAMMING` |
+| `cmd stop` | zatrzymanie silnika, czyszczenie kolejki i przerwanie odblokowywania (`CMD_STOP`) |
 | `cmd sync` | wymuszony `TIME_SYNC` (z ostrzeżeniem w oknie ochronnym) |
 | `config` | pożądana konfiguracja i różnice względem STM |
 | `config times 08:00 13:00 18:00` | nowe godziny karmienia: wysłane od razu do STM z jego odpowiedzią (ACK/NACK), zapisane, o ile STM ich nie odrzuci |

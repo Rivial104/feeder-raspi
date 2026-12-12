@@ -64,6 +64,7 @@ nie zna godziny ani harmonogramu i nie karmi, dopóki Raspi nie wyśle ich ponow
 | `CMD_SET_REVOLUTION` | 11 | liczba sekwencji na porcję | `<f` | liczba całkowita 1–10 | nowa wartość działa od następnej porcji |
 | `CMD_SET_FEED_TIMES` | 12 | 3 × (godz., min., sek.) | `<9B` | każda godzina poprawna | harmonogram podmieniony w całości |
 | `CMD_STOP` | 13 | brak | — | — | silnik zatrzymany, kolejka wyczyszczona |
+| `CMD_UNJAM` | 14 | czas w sekundach | `<H` | 1–600 | odblokowywanie rozpoczęte |
 
 Szczegóły:
 
@@ -85,7 +86,15 @@ Szczegóły:
 - **`CMD_SET_FEED_TIMES`:** kolejność slotów to rano, południe, popołudnie.
   - Jeśli którakolwiek godzina jest błędna, odpowiedzią jest NACK 2 i **nic się nie zmienia**.
   - Slotu nie da się wyłączyć. Obejście: ustaw dwa sloty na tę samą minutę, wtedy karmienie odbędzie się raz.
-- **`CMD_STOP`:** przerywa bieżącą porcję i usuwa porcje czekające w kolejce. Nie wyłącza harmonogramu.
+- **`CMD_STOP`:** przerywa bieżącą porcję i odblokowywanie, usuwa porcje czekające w kolejce. Nie wyłącza harmonogramu.
+- **`CMD_UNJAM`:** odblokowuje zakleszczone ziarno. Przez zadany czas silnik powtarza ⅓ obrotu wstecz i ⅔ obrotu do przodu.
+  - Na przykład `CMD_UNJAM 60` kręci tak przez 60 s. Po upływie czasu kończy bieżący ruch i staje.
+  - Jeśli trwa karmienie, bieżąca porcja zostaje **przerwana i nie zostanie dokończona**.
+    Porcje z kolejki, `CMD_SPIN` i karmienie z harmonogramu wysłane w trakcie ruszą po odblokowaniu.
+  - Każdy cykl przesuwa podajnik w sumie o ⅓ obrotu do przodu, więc **w trakcie odblokowywania wysypuje się trochę karmy**
+    (przy 10 obr./min około 3,3 obrotu na minutę).
+  - Kolejny `CMD_UNJAM` w trakcie odblokowywania liczy czas od nowa.
+  - Przez cały czas `STATUS` pokazuje stan 4 (odblokowywanie).
 
 ## 5. Wiadomości STM → Raspi
 
@@ -107,13 +116,13 @@ Szczegóły:
 
 | Pole | Format | Uwagi |
 |---|---|---|
-| `logic_state` | `B` | 0 = czeka na karmienie, 1 = karmi, 2 = pusty zasobnik, 3 = brak heartbeatu |
+| `logic_state` | `B` | 0 = czeka na karmienie, 1 = karmi, 2 = pusty zasobnik, 3 = brak heartbeatu, 4 = odblokowywanie |
 | `time` | `3B` | zegar STM; `00:00:00`, dopóki nie przyszedł `TIME_SYNC` |
 | `feed_times` | `9B` | 3 × (godz., min., sek.); same zera, dopóki nie przyszedł `CMD_SET_FEED_TIMES` |
 | `revolution` | `f` | liczba sekwencji na porcję; domyślnie 1.0 |
 | `sensors` | `4H` | **na razie surowy odczyt ADC 0–4095, nie milimetry.** Czujniki nie są jeszcze skalibrowane |
 
-- Jeśli działa kilka warunków naraz, `logic_state` pokazuje najważniejszy: karmienie, potem brak heartbeatu, potem pusty zasobnik.
+- Jeśli działa kilka warunków naraz, `logic_state` pokazuje najważniejszy: odblokowywanie, karmienie, brak heartbeatu, pusty zasobnik.
 - Stan „pusty” (2) jest na razie wyłączony w firmware, dopóki czujniki nie zostaną skalibrowane.
 - SEQ w `STATUS` to osobny licznik STM, zwiększany o 1 przy każdym wysłaniu. Luka w numeracji oznacza zgubioną ramkę. Powrót do 0 może oznaczać reset STM.
 
@@ -174,7 +183,7 @@ import struct
 
 SOF = 0xAA
 HEARTBEAT, STATUS, ACK, NACK, TIME_SYNC = 0, 1, 2, 3, 4
-CMD_SPIN, CMD_SET_REVOLUTION, CMD_SET_FEED_TIMES, CMD_STOP = 10, 11, 12, 13
+CMD_SPIN, CMD_SET_REVOLUTION, CMD_SET_FEED_TIMES, CMD_STOP, CMD_UNJAM = 10, 11, 12, 13, 14
 STATUS_FORMAT = "<B3B9Bf4H"
 
 
@@ -224,6 +233,7 @@ encode(CMD_SPIN, seq)
 encode(CMD_SPIN, seq, struct.pack("<B", 1))  # reverse
 encode(CMD_SPIN, seq, struct.pack("<2B", 0, 3))  # forward, 3 sequences
 encode(CMD_STOP, seq)
+encode(CMD_UNJAM, seq, struct.pack("<H", 60))
 encode(HEARTBEAT, 0)
 ```
 
@@ -248,6 +258,7 @@ Odczyt odpowiedzi:
 | `CMD_SPIN` do przodu, n = 3, SEQ 6 | `AA 0A 06 02 00 03 38 2E` |
 | `CMD_SET_FEED_TIMES` 08:00, 13:00, 18:00, SEQ 5 | `AA 0C 05 09 08 00 00 0D 00 00 12 00 00 3A 74` |
 | `CMD_STOP`, SEQ 6 | `AA 0D 06 00 6B 24` |
+| `CMD_UNJAM` 60 s, SEQ 8 | `AA 0E 08 02 3C 00 FF 75` |
 | `NACK` 2 dla SEQ 7 | `AA 03 07 01 02 FF 89` |
 
 ---
