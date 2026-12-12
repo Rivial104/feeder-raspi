@@ -130,7 +130,7 @@ Komendy wpisujesz w terminalu na stronie (albo w trybie B). „Restart aplikacji
 | 2 | `status` | `state WAITING`, zegar STM = zegar Pi (±1 s), `sync ok` |
 | 3 | `link` po 10 min | `CRC errors 0`, `STATUS lost` 0 lub bliskie 0 |
 | 4 | `cmd spin` (albo przycisk FEED) | silnik robi jedną porcję; w logu `feeding started (manual)`, potem `feeding finished after N s` |
-| 4b | `cmd rev -1` | silnik robi jedną porcję **wstecz**; w logu `reverse spin: SPIN reverse: ACK` i `feeding started (manual, reverse)`; przycisk FEED dalej kręci do przodu |
+| 4b | `cmd spin -1` | silnik robi jedną porcję **wstecz**; w logu `reverse spin: SPIN reverse: ACK` i `feeding started (manual, reverse)`; przycisk FEED dalej kręci do przodu |
 | 5 | `config rev 0.5`, potem `cmd spin` | w logu `SET_REVOLUTION 0.50 ... ACK`; porcja o połowę krótsza |
 | 6 | szybko 4 × `cmd spin` (strzałka ↑ + Enter), potem `cmd stop` | czwarty dostaje `NACK ... BUSY` (limit 3 porcji obejmuje porcję w trakcie; potwierdzone) |
 | 7 | `cmd stop` w trakcie porcji | silnik staje, kolejka pusta |

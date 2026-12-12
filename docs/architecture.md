@@ -474,7 +474,7 @@ Zestaw komend:
 | `help [komenda]` | lista komend albo opis jednej |
 | `status` | ostatni STATUS w czytelnej formie + stan łącza + czy STM jest zgodny z konfiguracją |
 | `cmd spin` | dodatkowa porcja (`CMD_SPIN`) |
-| `cmd rev -1` | porcja obrotu wstecz (`CMD_SPIN` z kierunkiem 1), np. do odblokowania podajnika; `cmd rev 1` = do przodu. Przycisk FEED i harmonogram zawsze kręcą do przodu |
+| `cmd spin -1` | porcja obrotu wstecz (`CMD_SPIN` z kierunkiem 1), np. do odblokowania podajnika; `cmd spin 1` = `cmd spin`. Przycisk FEED i harmonogram zawsze kręcą do przodu |
 | `cmd stop` | zatrzymanie silnika i czyszczenie kolejki (`CMD_STOP`) |
 | `cmd sync` | wymuszony `TIME_SYNC` (z ostrzeżeniem w oknie ochronnym) |
 | `config` | pożądana konfiguracja i różnice względem STM |

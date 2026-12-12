@@ -11,7 +11,7 @@ LINES = [
     "help cmd",
     "status",
     "cmd spin",
-    "cmd rev -1",
+    "cmd spin -1",
     "cmd stop",
     "cmd sync --force",
     "config",

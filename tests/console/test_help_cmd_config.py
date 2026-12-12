@@ -80,17 +80,17 @@ async def test_cmd_spin_nack_queue_full(rig):
 @pytest.mark.parametrize(
     ("arg", "direction"), [("-1", SpinDirection.REVERSE), ("1", SpinDirection.FORWARD)]
 )
-async def test_cmd_rev(rig, arg, direction):
-    out = await rig.run(f"cmd rev {arg}")
+async def test_cmd_spin_direction(rig, arg, direction):
+    out = await rig.run(f"cmd spin {arg}")
     assert levels(out) == [Level.OK]
     assert rig.link.sent == [Spin(direction)]
 
 
-@pytest.mark.parametrize("line", ["cmd rev", "cmd rev 0", "cmd rev -2", "cmd rev -1 -1"])
-async def test_cmd_rev_bad_direction(rig, line):
+@pytest.mark.parametrize("line", ["cmd spin 0", "cmd spin -2", "cmd spin x", "cmd spin -1 -1"])
+async def test_cmd_spin_bad_direction(rig, line):
     out = await rig.run(line)
     assert out.lines[0].level is Level.ERROR
-    assert "1 (forward) or -1 (backwards)" in out.text
+    assert "1 or -1 (backwards)" in out.text
     assert rig.link.sent == []
 
 
