@@ -16,6 +16,7 @@ from feeder.protocol.messages import (
     SetFeedTimes,
     SetRevolution,
     Spin,
+    SpinDirection,
     StatusMessage,
     Stop,
     TimeSync,
@@ -30,6 +31,7 @@ COMMAND_FRAMES: list[tuple[Command, int, str]] = [
     (TimeSync(T(12, 34, 56)), 2, "AA 04 02 03 0C 22 38 50 75"),
     (SetRevolution(1.5), 3, "AA 0B 03 04 00 00 C0 3F EF 2C"),
     (Spin(), 4, "AA 0A 04 00 99 C7"),
+    (Spin(SpinDirection.REVERSE), 5, "AA 0A 05 01 01 8B 24"),
     (
         SetFeedTimes((T(8), T(13), T(18))),
         5,
@@ -122,3 +124,9 @@ def test_parse_nack_code() -> None:
         parse_nack_code(Frame(MsgType.ACK, 1))
     with pytest.raises(ProtocolError):
         parse_nack_code(Frame(MsgType.NACK, 1, b""))
+
+
+def test_spin_direction_describe() -> None:
+    assert Spin().describe() == "SPIN"
+    assert Spin(SpinDirection.REVERSE).describe() == "SPIN reverse"
+    assert Spin().idempotent is False

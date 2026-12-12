@@ -9,7 +9,7 @@ import struct
 import pytest
 
 from feeder.protocol.frame import Frame, MsgType
-from feeder.protocol.messages import LogicState, StatusMessage
+from feeder.protocol.messages import LogicState, SpinDirection, StatusMessage
 from feeder.protocol.parser import FrameParser
 from feeder.sim.stm_simulator import StmSimulator
 
@@ -134,6 +134,16 @@ async def test_spin_stop_and_queue_full(make_rig):
     assert rig.sim.executed.count(MsgType.CMD_SPIN) == 3
 
 
+async def test_spin_direction_payload(make_rig):
+    rig = await make_rig()
+    assert (await rig.cmd(MsgType.CMD_SPIN, 1, b"\x00")).type == MsgType.ACK
+    assert (await rig.cmd(MsgType.CMD_SPIN, 2, b"\x01")).type == MsgType.ACK
+    assert await rig.cmd(MsgType.CMD_SPIN, 3, b"\x02") == nack(3, 2)
+    assert await rig.cmd(MsgType.CMD_SPIN, 4, b"\x01\x00") == nack(4, 1)
+    assert rig.sim.spin_directions == [SpinDirection.FORWARD, SpinDirection.REVERSE]
+    assert rig.sim.queue_length == 2
+
+
 async def test_portion_duration_and_queue_progress(make_rig):
     rig = await make_rig(seconds_per_revolution=0.1)
     await rig.cmd(MsgType.CMD_SPIN, 1)
@@ -154,7 +164,7 @@ async def test_unknown_and_stm_types_from_host_get_nack_1(make_rig):
 
 async def test_wrong_length_for_spin_and_stop(make_rig):
     rig = await make_rig()
-    assert await rig.cmd(MsgType.CMD_SPIN, 1, b"\x01") == nack(1, 1)
+    assert await rig.cmd(MsgType.CMD_SPIN, 1, b"\x01\x00") == nack(1, 1)  # 0 or 1 byte allowed
     assert await rig.cmd(MsgType.CMD_STOP, 2, b"\x01") == nack(2, 1)
 
 

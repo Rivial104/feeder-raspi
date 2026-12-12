@@ -33,6 +33,11 @@ class LogicState(IntEnum):
     NO_HB = 3
 
 
+class SpinDirection(IntEnum):
+    FORWARD = 0  # dispense food
+    REVERSE = 1  # e.g. to clear a jam
+
+
 class NackCode(IntEnum):
     BAD_MESSAGE = 1
     BAD_VALUE = 2
@@ -95,11 +100,19 @@ class TimeSync(Command):
 
 @dataclass(frozen=True)
 class Spin(Command):
+    direction: SpinDirection = SpinDirection.FORWARD
+
     msg_type: ClassVar[MsgType] = MsgType.CMD_SPIN
     idempotent: ClassVar[bool] = False
 
     def payload(self) -> bytes:
-        return b""
+        # Forward keeps the original empty payload: the STM treats it as forward.
+        if self.direction is SpinDirection.FORWARD:
+            return b""
+        return bytes([int(self.direction)])
+
+    def describe(self) -> str:
+        return "SPIN" if self.direction is SpinDirection.FORWARD else "SPIN reverse"
 
 
 @dataclass(frozen=True)

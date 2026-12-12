@@ -24,7 +24,7 @@ Raspi wysyła komendy, STM je wykonuje i co sekundę odsyła swój stan.
 | 2 | `ACK` | STM → Raspi | — |
 | 3 | `NACK` | STM → Raspi | `u8` kod błędu |
 | 4 | `TIME_SYNC` | Raspi → STM | `HH MM SS` (3 × `u8`) |
-| 10 | `CMD_SPIN` | Raspi → STM | — (podaj jedną porcję) |
+| 10 | `CMD_SPIN` | Raspi → STM | — albo `u8` kierunek: 0 = do przodu, 1 = wstecz (brak payloadu = do przodu) |
 | 11 | `CMD_SET_REVOLUTION` | Raspi → STM | `f32` obroty na porcję |
 | 12 | `CMD_SET_FEED_TIMES` | Raspi → STM | 3 × `HH MM SS` (rano, południe, popołudnie) |
 | 13 | `CMD_STOP` | Raspi → STM | — |
@@ -41,7 +41,7 @@ Raspi wysyła komendy, STM je wykonuje i co sekundę odsyła swój stan.
 
 **Kody NACK:** 1 = zła wiadomość (typ, którego STM nie przyjmuje, lub zła długość), 2 = zła wartość, 3 = zajęty (kolejka karmień pełna).
 
-`CMD_SPIN` to dodatkowa porcja, niezależna od harmonogramu. Jeśli silnik już pracuje, porcja czeka w kolejce i rusza zaraz po bieżącej. `CMD_STOP` zatrzymuje silnik i czyści kolejkę.
+`CMD_SPIN` to dodatkowa porcja, niezależna od harmonogramu. Jeśli silnik już pracuje, porcja czeka w kolejce i rusza zaraz po bieżącej. Kierunek inny niż 0 lub 1 daje NACK 2. `CMD_STOP` zatrzymuje silnik i czyści kolejkę.
 
 ## Zasady ogólne
 
@@ -68,3 +68,5 @@ Jeśli `LEN > 32`, CRC się nie zgadza albo przerwa między bajtami przekroczy 5
 | `CMD_SET_REVOLUTION` 1.5, SEQ 3 | `AA 0B 03 04 00 00 C0 3F EF 2C` |
 | `ACK`, SEQ 3 | `AA 02 03 00 AF F7` |
 | `CMD_SPIN`, SEQ 4 | `AA 0A 04 00 99 C7` |
+| `CMD_SPIN` do przodu, SEQ 4 | `AA 0A 04 01 00 9A 03` |
+| `CMD_SPIN` wstecz, SEQ 5 | `AA 0A 05 01 01 8B 24` |

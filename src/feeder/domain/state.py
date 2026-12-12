@@ -13,7 +13,7 @@ from feeder.domain.clock import Clock
 from feeder.domain.config_store import ConfigStore
 from feeder.domain.reconciler import Reconciler, seconds_of_day
 from feeder.link.stm_link import CommandResult, StmLink
-from feeder.protocol.messages import LogicState, Spin, StatusMessage
+from feeder.protocol.messages import LogicState, Spin, SpinDirection, StatusMessage
 
 MANUAL_FEED_WINDOW = 3.0  # a feeding that starts this soon after an ACKed SPIN is manual
 
@@ -60,6 +60,7 @@ class FeederState(Service):
         self._clock = clock
         self._events = events
         self._last_spin_ack: float | None = None
+        self._last_spin_reverse = False
         self._feeding_since: float | None = None
         self._previous: LogicState | None = None
         self._unsubscribe: list[Callable[[], None]] = []
@@ -79,6 +80,7 @@ class FeederState(Service):
         result: CommandResult = event.payload
         if isinstance(result.command, Spin) and result.ok:
             self._last_spin_ack = self._clock.monotonic()
+            self._last_spin_reverse = result.command.direction is SpinDirection.REVERSE
 
     def _on_status(self, event: Event) -> None:
         state = event.payload.logic_state
@@ -91,7 +93,10 @@ class FeederState(Service):
             manual = (
                 self._last_spin_ack is not None and now - self._last_spin_ack <= MANUAL_FEED_WINDOW
             )
-            self._events.info("feeder", f"feeding started ({'manual' if manual else 'schedule'})")
+            kind = "schedule"
+            if manual:
+                kind = "manual, reverse" if self._last_spin_reverse else "manual"
+            self._events.info("feeder", f"feeding started ({kind})")
         elif previous is LogicState.FEEDING:
             took = (
                 "" if self._feeding_since is None else f" after {now - self._feeding_since:.0f} s"

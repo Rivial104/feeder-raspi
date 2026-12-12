@@ -11,7 +11,7 @@ from feeder.console.commands.config import ConfigCommand
 from feeder.console.commands.help import HelpCommand
 from feeder.console.console import Console
 from feeder.link.stm_link import Outcome
-from feeder.protocol.messages import NackCode, Spin, Stop, TimeSync
+from feeder.protocol.messages import NackCode, Spin, SpinDirection, Stop, TimeSync
 
 
 @pytest.fixture(autouse=True)
@@ -75,6 +75,23 @@ async def test_cmd_spin_nack_queue_full(rig):
     out = await rig.run("cmd spin")
     assert set(levels(out)) == {Level.ERROR}
     assert "queue is full" in out.text
+
+
+@pytest.mark.parametrize(
+    ("arg", "direction"), [("-1", SpinDirection.REVERSE), ("1", SpinDirection.FORWARD)]
+)
+async def test_cmd_rev(rig, arg, direction):
+    out = await rig.run(f"cmd rev {arg}")
+    assert levels(out) == [Level.OK]
+    assert rig.link.sent == [Spin(direction)]
+
+
+@pytest.mark.parametrize("line", ["cmd rev", "cmd rev 0", "cmd rev -2", "cmd rev -1 -1"])
+async def test_cmd_rev_bad_direction(rig, line):
+    out = await rig.run(line)
+    assert out.lines[0].level is Level.ERROR
+    assert "1 (forward) or -1 (backwards)" in out.text
+    assert rig.link.sent == []
 
 
 async def test_cmd_stop(rig):

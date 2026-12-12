@@ -17,7 +17,7 @@ import struct
 from collections.abc import Callable
 
 from feeder.protocol.frame import Frame, MsgType
-from feeder.protocol.messages import LogicState, NackCode, StatusMessage
+from feeder.protocol.messages import LogicState, NackCode, SpinDirection, StatusMessage
 from feeder.protocol.parser import FrameParser
 
 log = logging.getLogger(__name__)
@@ -49,7 +49,7 @@ class StmSimulator:
         reply_delay: float = 0.005,
         no_hb_timeout: float = 5.0,
         dedup_forget_after: float = 5.0,
-        seconds_per_revolution: float = 6.0,
+        seconds_per_revolution: float = 3.0,
         queue_capacity: int = 3,
         time_scale: float = 1.0,
         sensors_mm: tuple[int, int, int, int] = (120, 120, 120, 120),
@@ -66,6 +66,7 @@ class StmSimulator:
         self.silent = False
         self.executed: list[MsgType] = []
         self.portions_started = 0
+        self.spin_directions: list[SpinDirection] = []  # of every accepted CMD_SPIN
 
         self._to_host: Callable[[bytes], None] | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -286,7 +287,7 @@ class StmSimulator:
             MsgType.CMD_SET_FEED_TIMES: 9,
             MsgType.CMD_STOP: 0,
         }[mtype]
-        if len(payload) != expected:
+        if len(payload) != expected and not (mtype == MsgType.CMD_SPIN and len(payload) == 1):
             return self._nack(seq, NackCode.BAD_MESSAGE)
 
         if mtype == MsgType.TIME_SYNC:
@@ -296,8 +297,13 @@ class StmSimulator:
                 return self._nack(seq, NackCode.BAD_VALUE)
             self._set_clock(*payload)
         elif mtype == MsgType.CMD_SPIN:
+            try:
+                direction = SpinDirection(payload[0]) if payload else SpinDirection.FORWARD
+            except ValueError:
+                return self._nack(seq, NackCode.BAD_VALUE)
             if not self._enqueue():
                 return self._nack(seq, NackCode.BUSY)
+            self.spin_directions.append(direction)
         elif mtype == MsgType.CMD_SET_REVOLUTION:
             (value,) = struct.unpack("<f", payload)
             if not math.isfinite(value) or not 0 < value <= 10:

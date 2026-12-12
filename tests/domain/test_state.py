@@ -9,7 +9,13 @@ from feeder.domain.config_store import ConfigStore
 from feeder.domain.reconciler import Reconciler
 from feeder.domain.state import FeederState, next_feeding, status_to_dict
 from feeder.link.stm_link import CommandResult, Outcome
-from feeder.protocol.messages import LogicState, SetRevolution, Spin, StatusMessage
+from feeder.protocol.messages import (
+    LogicState,
+    SetRevolution,
+    Spin,
+    SpinDirection,
+    StatusMessage,
+)
 
 T = dt.time
 FEED = (T(8, 0), T(13, 0), T(18, 0))
@@ -143,6 +149,14 @@ async def test_manual_feeding_after_acked_spin(env):
     env.clock.advance(1)
     env.status(LogicState.FEEDING)
     assert env.entries() == [("info", "feeding started (manual)")]
+
+
+async def test_manual_feeding_after_reverse_spin(env):
+    env.status(LogicState.WAITING)
+    env.spin_result(command=Spin(SpinDirection.REVERSE))
+    env.clock.advance(1)
+    env.status(LogicState.FEEDING)
+    assert env.entries() == [("info", "feeding started (manual, reverse)")]
 
 
 async def test_feeding_without_spin_is_schedule(env):

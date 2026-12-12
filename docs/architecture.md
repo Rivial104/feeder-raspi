@@ -197,7 +197,7 @@ classDiagram
         +idempotent: bool
     }
     class TimeSync { +time: time }
-    class Spin
+    class Spin { +direction: SpinDirection }
     class SetRevolution { +revolutions: float }
     class SetFeedTimes { +times: tuple~time~ }
     class Stop
@@ -299,7 +299,7 @@ Dodatkowo `StmLink` prowadzi `LinkStats`: odebrane ramki, błędy CRC, zgubione 
 
 ### 4.3 `sim`: symulator STM
 
-`StmSimulator` odtwarza zachowanie firmware: STATUS co 1 s z własnym licznikiem SEQ, ACK/NACK, pamięć ostatniej komendy (SEQ + typ) z zapominaniem po 5 s ciszy, kolejka 3 porcji, `NO_HB` po 5 s bez ramek, karmienie trwające `obroty × 6 s`, zegar od `00:00:00` do pierwszego `TIME_SYNC`.
+`StmSimulator` odtwarza zachowanie firmware: STATUS co 1 s z własnym licznikiem SEQ, ACK/NACK, pamięć ostatniej komendy (SEQ + typ) z zapominaniem po 5 s ciszy, kolejka 3 porcji, `NO_HB` po 5 s bez ramek, karmienie trwające `obroty × 3 s` (20 obr./min), `CMD_SPIN` z kierunkiem 0/1 (inna wartość: NACK 2), zegar od `00:00:00` do pierwszego `TIME_SYNC`.
 Ma też „zakłócenia” sterowane z testów: gubienie N-tej odpowiedzi, psucie CRC, reset (utrata konfiguracji).
 
 Uruchamiany na dwa sposoby:
@@ -474,6 +474,7 @@ Zestaw komend:
 | `help [komenda]` | lista komend albo opis jednej |
 | `status` | ostatni STATUS w czytelnej formie + stan łącza + czy STM jest zgodny z konfiguracją |
 | `cmd spin` | dodatkowa porcja (`CMD_SPIN`) |
+| `cmd rev -1` | porcja obrotu wstecz (`CMD_SPIN` z kierunkiem 1), np. do odblokowania podajnika; `cmd rev 1` = do przodu. Przycisk FEED i harmonogram zawsze kręcą do przodu |
 | `cmd stop` | zatrzymanie silnika i czyszczenie kolejki (`CMD_STOP`) |
 | `cmd sync` | wymuszony `TIME_SYNC` (z ostrzeżeniem w oknie ochronnym) |
 | `config` | pożądana konfiguracja i różnice względem STM |

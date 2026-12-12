@@ -13,7 +13,14 @@ from feeder.domain.config_store import ConfigStore, FeederConfig
 from feeder.domain.reconciler import Reconciler, circular_distance, seconds_of_day
 from feeder.domain.state import FeederState
 from feeder.link.stm_link import CommandResult, Outcome, StmLink
-from feeder.protocol.messages import SetFeedTimes, SetRevolution, Spin, Stop, TimeSync
+from feeder.protocol.messages import (
+    SetFeedTimes,
+    SetRevolution,
+    Spin,
+    SpinDirection,
+    Stop,
+    TimeSync,
+)
 
 
 class GuardWindowError(RuntimeError):
@@ -58,15 +65,19 @@ class FeederService:
 
     # ---- actions ---------------------------------------------------------------------------
 
-    async def spin(self, actor: str | None = None) -> CommandResult:
-        result = await self._link.send(Spin())
+    async def spin(
+        self, actor: str | None = None, *, direction: SpinDirection = SpinDirection.FORWARD
+    ) -> CommandResult:
+        """One extra portion. REVERSE turns the motor backwards (e.g. to clear a jam)."""
+        result = await self._link.send(Spin(direction))
         if result.outcome is Outcome.TIMEOUT:
             # The reply may be lost while the portion is dispensed: never resend automatically.
             self._events.warn(
                 "feeder", "SPIN not confirmed: check the status before retrying", actor
             )
         else:
-            self._events.info("feeder", f"manual feeding: {result.describe()}", actor)
+            what = "manual feeding" if direction is SpinDirection.FORWARD else "reverse spin"
+            self._events.info("feeder", f"{what}: {result.describe()}", actor)
         return result
 
     async def stop(self, actor: str | None = None) -> CommandResult:

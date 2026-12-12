@@ -14,7 +14,7 @@ from feeder.domain.service import (
 )
 from feeder.domain.state import FeederState
 from feeder.link.stm_link import CommandResult, Outcome
-from feeder.protocol.messages import Spin, Stop, TimeSync
+from feeder.protocol.messages import Spin, SpinDirection, Stop, TimeSync
 
 T = dt.time
 
@@ -75,6 +75,15 @@ async def test_spin_ack_logs_info_with_actor(env):
     assert entry.level == "info"
     assert entry.actor == "alice"
     assert entry.message.startswith("manual feeding: SPIN: ACK")
+
+
+async def test_reverse_spin_logs_info_with_actor(env):
+    result = await env.service.spin("alice", direction=SpinDirection.REVERSE)
+    assert result.ok
+    assert env.link.sent == [Spin(SpinDirection.REVERSE)]
+    (entry,) = env.entries()
+    assert entry.actor == "alice"
+    assert entry.message.startswith("reverse spin: SPIN reverse: ACK")
 
 
 async def test_spin_timeout_warns_and_does_not_resend(env):
