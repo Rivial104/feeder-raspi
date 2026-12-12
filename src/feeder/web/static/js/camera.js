@@ -80,11 +80,11 @@ export class CameraView {
     this.galleryBtn = el("button", "btn", "Captures");
     this.galleryBtn.type = "button";
     this.galleryBtn.addEventListener("click", () => this._onGallery && this._onGallery("all"));
-    this.galleryBtn.hidden = !onGallery;
+    this.galleryBtn.hidden = !this._onGallery;
     this.birdsBtn = el("button", "btn", "Birds");
     this.birdsBtn.type = "button";
     this.birdsBtn.addEventListener("click", () => this._onGallery && this._onGallery("birds"));
-    this.birdsBtn.hidden = !onGallery;
+    this.birdsBtn.hidden = !this._onGallery;
     this.info = el("span", "info muted");
     this.msg = el("span", "msg lvl-error");
     this.msg.hidden = true;

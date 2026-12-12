@@ -1,7 +1,27 @@
-# Debug: strona przestaje odpowiadać po pewnym czasie (otwarte, 2026-12-12)
+# Debug: strona przestaje odpowiadać po pewnym czasie (rozwiązane, 2026-12-12)
 
-Stan na 2026-12-12, ok. 00:45. Przyczyna **nieustalona**. Ten dokument zbiera fakty, hipotezy
-i procedurę zbierania danych przy następnym wystąpieniu.
+## Przyczyna (ustalona 2026-12-12, 01:10)
+
+Błąd w kodzie przeglądarki, nie w serwerze ani w sieci. W `src/feeder/web/static/js/camera.js`
+metoda `CameraView._build()` używała `onGallery`, czyli parametru konstruktora, który w tej
+metodzie nie istnieje (`this.galleryBtn.hidden = !onGallery`, od `6b1dc87`; to samo dla
+`birdsBtn` w `654057e`). Przy ładowaniu strony leciał
+`Uncaught ReferenceError: onGallery is not defined` (konsola przeglądarki, F12), `main.js`
+zatrzymywał się przed `socket.connect()`, więc strona nigdy nie otwierała WebSocketu i stała na
+„connecting”. Serwer w tym czasie działał poprawnie (patrz pomiar niżej: zero połączeń na 8080).
+
+„Działało, potem przestało”: karta otwarta przed wdrożeniem miała w pamięci stary JS i po
+restarcie usługi sama się łączyła ponownie; problem pojawiał się dopiero po przeładowaniu strony
+(albo otwarciu jej na innym urządzeniu).
+
+**Poprawka:** `!this._onGallery` w obu miejscach oraz test
+`test_constructor_options_not_used_outside_constructor` w `tests/web/test_frontend.py`.
+
+**Wniosek na przyszłość:** przy „connecting” najpierw konsola przeglądarki (F12 → Console),
+potem `ss -tn state established '( sport = :8080 )'` na Raspi: zero połączeń przy działającym
+`/api/health` oznacza, że problem leży po stronie klienta.
+
+Dalsza część to zapis śledztwa (hipotezy 1 i 2 okazały się błędne).
 
 ## Objawy
 
@@ -26,8 +46,13 @@ i procedurę zbierania danych przy następnym wystąpieniu.
 | Tailscale | połączenie bezpośrednie (`direct 192.168.1.182`), `tailscale ping` 5 ms | `tailscale status` / `ping` na PC |
 | DNS na PC (Windows) | `nslookup` pyta router (192.168.1.1), który nie zna `*.ts.net`; wcześniej na PC strona działała „raz tak, raz nie” | `nslookup` |
 
-**Brakuje kluczowego faktu:** nie wiadomo, czy w czasie zawieszenia **`curl localhost:8080` na
-samym Raspi** odpowiada. To rozstrzyga między hipotezą 1 a 2.
+**Pomiar w czasie zawieszenia (2026-12-12, 01:03, strona na PC wisi na „connecting”):**
+`curl localhost:8080/api/health` → `{"status":"ok","link":"connected"}` w 2 ms; `/ws` odpowiada
+`101 Switching Protocols` zarówno lokalnie, jak i przez `https://adhms-uav1.tail4f50ea.ts.net/ws`
+(z samego Raspi); `tailscale serve status` pokazuje proxy `/ → 127.0.0.1:8080`; PC w
+`tailscale status` jako `active; direct`; brak `event loop blocked` w logu; **zero połączeń TCP na
+port 8080** (`ss`). Aplikacja i Tailscale Serve działają, a przeglądarka w ogóle nie dochodzi do
+Raspi. Wskazuje to na hipotezę 2 (po stronie klienta: adres w karcie, tunel SSH, DNS).
 
 ## Hipotezy
 
@@ -129,8 +154,9 @@ Jeśli problem znika po kroku 1, przyczyna leży w kroku 10.2; jeśli dopiero po
 
 ## Otwarte pytania
 
-- [ ] Czy w czasie zawieszenia `curl localhost:8080/api/health` na Raspi odpowiada?
-- [ ] Wynik `tailscale serve status` po restarcie Raspi.
-- [ ] Czy w logu pojawia się `event loop blocked` (od wersji `6fc477b`)?
+- [x] Czy w czasie zawieszenia `curl localhost:8080/api/health` na Raspi odpowiada? **Tak** (01:03).
+- [x] Wynik `tailscale serve status` po restarcie Raspi: proxy `/ → http://127.0.0.1:8080`, przetrwało.
+- [x] Czy w logu pojawia się `event loop blocked` (od wersji `6fc477b`)? Nie (do 01:03).
+- [ ] Jaki adres jest w pasku przeglądarki, gdy strona wisi, i czy `/api/health` pod tym adresem odpowiada?
 - [ ] Czy włączono trwały journal?
 - [ ] Chłodzenie (Active Cooler?) i model zasilacza.

@@ -143,3 +143,37 @@ def test_css_braces_balance():
     for path in sorted((STATIC_DIR / "css").glob("*.css")):
         text = re.sub(r"/\*.*?\*/", "", path.read_text(), flags=re.S)
         assert text.count("{") == text.count("}"), path.name
+
+
+def _block_end(code: str, open_brace: int) -> int:
+    depth = 0
+    for i in range(open_brace, len(code)):
+        if code[i] == "{":
+            depth += 1
+        elif code[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+    raise AssertionError("unbalanced braces")
+
+
+@pytest.mark.parametrize("path", JS_FILES, ids=lambda p: p.name)
+def test_constructor_options_not_used_outside_constructor(path):
+    # Destructured constructor options exist only inside the constructor; other methods must
+    # read the copy kept on `this`. A bare name there throws ReferenceError when the page
+    # loads, stops main.js before the WebSocket starts and leaves the UI on "connecting".
+    code = strip_js(path.read_text())
+    for match in re.finditer(r"\bconstructor\s*\(([^)]*)\)\s*\{", code):
+        names = set()
+        for group in re.findall(r"\{([^}]*)\}", match.group(1)):
+            names |= {n.split("=")[0].split(":")[-1].strip() for n in group.split(",")}
+        names.discard("")
+        if not names:
+            continue
+        body_end = _block_end(code, match.end() - 1)
+        class_start = code.rfind("class ", 0, match.start())
+        class_end = _block_end(code, code.index("{", class_start))
+        outside = code[class_start : match.start()] + code[body_end + 1 : class_end]
+        for name in names:
+            bare = re.search(rf"(?<![\w.$]){re.escape(name)}\b(?!\s*:)", outside)
+            assert not bare, f"{path.name}: constructor option '{name}' used outside the constructor"
