@@ -27,9 +27,10 @@ function snapshotName(d = new Date()) {
 }
 
 export class CameraView {
-  constructor(root, { onGallery } = {}) {
+  constructor(root, { onGallery, onStats } = {}) {
     this.root = root;
     this._onGallery = onGallery;
+    this._onStats = onStats;
     this._loaded = false;
     this._failed = false;
     this._streaming = false; // src is currently set
@@ -85,10 +86,14 @@ export class CameraView {
     this.birdsBtn.type = "button";
     this.birdsBtn.addEventListener("click", () => this._onGallery && this._onGallery("birds"));
     this.birdsBtn.hidden = !this._onGallery;
+    this.statsBtn = el("button", "btn", "Stats");
+    this.statsBtn.type = "button";
+    this.statsBtn.addEventListener("click", () => this._onStats && this._onStats());
+    this.statsBtn.hidden = !this._onStats;
     this.info = el("span", "info muted");
     this.msg = el("span", "msg lvl-error");
     this.msg.hidden = true;
-    this.toolbar.append(this.snapBtn, this.fsBtn, this.galleryBtn, this.birdsBtn, this.msg, this.info);
+    this.toolbar.append(this.snapBtn, this.fsBtn, this.galleryBtn, this.birdsBtn, this.statsBtn, this.msg, this.info);
 
     this.root.append(this.frame, this.toolbar);
 

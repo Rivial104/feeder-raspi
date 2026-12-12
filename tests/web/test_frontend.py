@@ -176,4 +176,6 @@ def test_constructor_options_not_used_outside_constructor(path):
         outside = code[class_start : match.start()] + code[body_end + 1 : class_end]
         for name in names:
             bare = re.search(rf"(?<![\w.$]){re.escape(name)}\b(?!\s*:)", outside)
-            assert not bare, f"{path.name}: constructor option '{name}' used outside the constructor"
+            assert not bare, (
+                f"{path.name}: constructor option '{name}' used outside the constructor"
+            )

@@ -3,6 +3,7 @@
 import asyncio
 
 import numpy as np
+import pytest
 import simplejpeg
 
 from feeder.camera.fake_camera import FakeCamera
@@ -64,7 +65,7 @@ async def test_submitted_capture_is_tagged_and_logged(tmp_path):
         tagger.submit(bird)
         tagger.submit(empty)
         await wait_for(lambda: tagger.tagged == 2)
-        assert store.get(bird.id).labels == ["bird"]
+        assert store.get(bird.id).detected == ["bird"]
         assert store.get(empty.id).analyzed and store.get(empty.id).detections == ()
         assert [e.message for e in events.recent()] == ["motion event 7: bird (90%)"]
         assert tagger.stats()["ready"] is True
@@ -169,3 +170,40 @@ def test_decode_for_detection_scales_down_but_keeps_model_size():
     assert small.shape == (405, 720, 3)  # 3/8: the smallest M/8 scale with width >= 640
     tiny = decode_for_detection(jpeg_of(np.zeros((360, 640, 3), np.uint8)))
     assert tiny.shape == (360, 640, 3)  # never upscaled, never below the model size
+
+
+class Recording(Detector):
+    name = "recording"
+
+    def __init__(self):
+        self.calls = []
+
+    def detect(self, image, order="BGR", confidence=None):
+        self.calls.append(confidence)
+        return [Detection("book", 73, 0.6, (0.1, 0.1, 0.9, 0.9))]
+
+
+async def test_analyze_uses_custom_threshold_and_stores_nothing(tmp_path):
+    store = CaptureStore(tmp_path, max_bytes=10**8)
+    store.open()
+    recording = Recording()
+    tagger = await run_tagger(store, lambda: recording, backlog=0)
+    try:
+        await wait_for(lambda: tagger.ready)
+        capture = add(store, square_photo())
+        found = await asyncio.to_thread(tagger.analyze, capture.id, 0.05)
+        assert [d.label for d in found] == ["book"]
+        assert recording.calls == [0.05]
+        assert store.get(capture.id).analyzed is False
+        with pytest.raises(LookupError):
+            tagger.analyze(999, 0.1)
+    finally:
+        await tagger.stop()
+        store.close()
+
+
+async def test_analyze_before_ready_raises(tmp_path):
+    store = CaptureStore(tmp_path, max_bytes=10**8)
+    tagger = TaggingService(store, FakeDetector)  # not started
+    with pytest.raises(RuntimeError):
+        tagger.analyze(1, 0.1)

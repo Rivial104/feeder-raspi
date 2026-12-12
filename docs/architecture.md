@@ -728,6 +728,7 @@ Raspi jest podłączone kablem do routera, więc adres w LAN-ie nie ma znaczenia
 | integracyjne: scenariusze | reset symulatora → konfiguracja odtworzona; brak NTP → brak `TIME_SYNC`; `NO_HB` po zatrzymaniu heartbeatu | `pytest-asyncio` |
 | kamera | `FrameHub` z `FakeCamera`: wolny odbiorca nie blokuje innych, JPEG kodowany tylko przy widzach | `pytest` |
 | konsola i WWW | komendy konsoli, REST, WebSocket (`hello`, `console`) | `httpx`, `TestClient` FastAPI |
+| przeglądarka (e2e) | prawdziwa strona w Chromium headless na aplikacji w `--sim`: brak błędów JS, połączenie WebSocket, terminal (historia ↑), galerie, statystyki, oznaczanie, układ na telefonie; zrzuty ekranu do `$FEEDER_SCREENSHOTS` | Playwright (`pip install playwright`, `playwright install chromium`; bez niego testy są pomijane) |
 | ręczne na sprzęcie | lista kontrolna z etapu 8 | — |
 
 Cały zestaw działa na PC/WSL bez sprzętu.
@@ -777,6 +778,35 @@ Konfiguracja w sekcji `[capture]` (domyślnie włączona). Zebrane zdjęcia to z
 - Migracja bazy: istniejące `captures.db` dostają kolumnę `analyzed` i tabelę `detections`
   (`PRAGMA user_version` = 1) bez utraty zdjęć.
 
+### 12.0c Krok 10.4: statystyki wizyt (zrobione)
+
+- **Wizyta:** zdarzenie ruchu z co najmniej jednym zdjęciem z wykrytym ptakiem; liczy się czas
+  pierwszego takiego zdjęcia (lokalny). Wspólna logika: `feeder/vision/visit_stats.py`.
+- **UI:** przycisk **Stats** pod obrazem: liczby (wizyty w okresie, dziś, najczęstsza godzina),
+  wykres wizyt na dzień i rozkład w ciągu doby z liniami godzin karmienia; zakresy 7/14/30 dni,
+  widok tabeli. Wykresy bez biblioteki (DOM), zgodnie z wytycznymi: jedna seria, słupki ≤ 24 px
+  z zaokrągloną górą, słaba siatka, wartość tylko na najwyższym słupku, reszta w dymkach.
+- **API/terminal:** `GET /api/stats?days=14&label=bird`, komenda `stats [DNI]` (histogram tekstowy).
+
+### 12.0d Krok 10.3b: oznaczanie gatunków (zrobione)
+
+Własny klasyfikator gatunków potrzebuje zdjęć ptaków z tego karmnika z podpisanym gatunkiem.
+- **Galeria:** filtr **Unlabeled** i przycisk **Label birds** (tryb szybkiego oznaczania: zdjęcie
+  po zdjęciu, automatyczne przejście dalej, klawisze 1–5 dla ostatnio używanych gatunków, `s` pomija).
+  W podglądzie zdjęcia każdy wykryty ptak ma numer na ramce i listę gatunków (24 gatunki z polskich
+  karmników z nazwą łacińską + „Other bird”, „Not a bird”); wybór zapisuje się od razu.
+- **Dane:** tabela `labels` w `captures.db` (wersja schematu 2, migracja w miejscu): gatunek,
+  ramka, autor (login Tailscale), czas. Retencja kasuje zdjęcia oznaczone dopiero na samym końcu.
+- **Eksport:** przycisk **Export** / `GET /api/dataset.zip`: wycinki ptaków (ramka + 15%) w
+  katalogach `<gatunek>/` i `labels.csv`, gotowe do trenowania klasyfikatora na PC (krok 10.3c).
+- **Terminal:** `labels` (podsumowanie per gatunek).
+
+### Diagnostyka detektora
+
+`captures detect ID [MIN]` uruchamia detektor ponownie na zapisanym zdjęciu z niskim progiem
+(domyślnie 0.05) i wypisuje wszystko, co model widzi (etykieta, pewność, ramka), bez zmiany
+zapisanych tagów. Domyślny próg `[detector] confidence` = 0.25 (jak w Ultralytics).
+
 ### 12.1 Pipeline
 
 ```mermaid
@@ -820,7 +850,7 @@ Ten sam kod `vision/pipeline.py` działa w obu trybach; różni się tylko źró
 Każdy etap kończy się działającym, przetestowanym kodem.
 
 **Stan (2026-12-11):** etapy 0–9 zrobione i sprawdzone na sprzęcie (Pi 5, STM32, kamera ov5647,
-dostęp z telefonu przez Tailscale). Etap 10: kroki 10.1 (zdjęcia przy ruchu) i 10.2 (detektor ptaków/zwierząt) zrobione, dalej 10.3–10.4. Drobne otwarte sprawy:
+dostęp z telefonu przez Tailscale). Etap 10: zrobione 10.1 (zdjęcia przy ruchu), 10.2 (detektor), 10.4 (statystyki), 10.3b (oznaczanie gatunków); dalej 10.3c (trening klasyfikatora na zebranych etykietach). Drobne otwarte sprawy:
 czujniki wysyłają na razie surowe ADC (kalibracja do mm po stronie firmware). Sprawdzone na
 sprzęcie: limit 3 porcji w kolejce obejmuje porcję w trakcie (czwarty `CMD_SPIN` dostaje NACK 3).
 
@@ -836,7 +866,7 @@ sprzęcie: limit 3 porcji w kolejce obejmuje porcję w trakcie (czwarty `CMD_SPI
 | 7 | Frontend | układ z §7, `ws.js`, `status.js`, `terminal.js`, `camera.js`, wersja mobilna | pełna obsługa w trybie `--sim` z PC |
 | 8 | Raspi i sprzęt | konfiguracja z §10, `SerialTransport`, unit systemd, test z prawdziwym STM | lista kontrolna niżej |
 | 9 | Tailscale | `tailscale serve`, zapis `actor` w zdarzeniach, ACL | strona działa z telefonu poza domem, w logu widać login |
-| 10 | Analiza obrazu | §12: 10.1 zbieranie zdjęć przy ruchu (**zrobione**), 10.2 detektor ptaków (**zrobione**), 10.3 klasyfikator gatunków, 10.4 statystyki w UI | 10.2: galeria Birds z ramkami ptaków |
+| 10 | Analiza obrazu | §12: 10.1 zdjęcia przy ruchu, 10.2 detektor ptaków, 10.4 statystyki, 10.3b oznaczanie gatunków (**zrobione**); 10.3c trening i uruchomienie klasyfikatora gatunków | 10.3c: gatunek przy każdej wizycie |
 
 Lista kontrolna etapu 8 (sprzęt):
 - `link` pokazuje STATUS co 1 s, zero błędów CRC przez 10 minut;

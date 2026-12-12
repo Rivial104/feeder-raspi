@@ -1,6 +1,7 @@
 // Wires the page together: socket -> components, component actions -> console commands.
 import { CameraView } from "./camera.js";
 import { Gallery } from "./gallery.js";
+import { Stats } from "./stats.js";
 import { StatusPanel } from "./status.js";
 import { Terminal } from "./terminal.js";
 import { FeederSocket } from "./ws.js";
@@ -22,7 +23,9 @@ const status = new StatusPanel(document.getElementById("status"), {
 });
 
 const gallery = new Gallery();
+const stats = new Stats();
 const camera = new CameraView(document.getElementById("camera"), {
+  onStats: () => stats.open(),
   onGallery: (filter) => gallery.open({ filter }),
 });
 

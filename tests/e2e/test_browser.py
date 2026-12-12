@@ -1,0 +1,235 @@
+"""Browser smoke test: the real page in headless Chromium against the app in --sim mode.
+
+Catches what static checks cannot: JavaScript errors at run time, a WebSocket that never
+connects, broken buttons. Skipped when Playwright or its Chromium is not installed:
+    .venv/bin/pip install playwright && .venv/bin/python -m playwright install chromium
+Screenshots go to $FEEDER_SCREENSHOTS (if set), for a quick visual check.
+"""
+
+from __future__ import annotations
+
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+playwright = pytest.importorskip("playwright.sync_api")
+
+pytestmark = pytest.mark.e2e
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.fixture(scope="module")
+def app_url(tmp_path_factory):
+    data = tmp_path_factory.mktemp("data")
+    port = _free_port()
+    config = data / "feeder.toml"
+    config.write_text(
+        f'[web]\nport = {port}\n[storage]\ndata_dir = "{data}"\n'
+        '[capture]\nactive_hours = ""\ncapture_interval_s = 0.5\n'
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "feeder", "--sim", "--config", str(config)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    url = f"http://127.0.0.1:{port}"
+    try:
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(f"{url}/api/state", timeout=0.5)
+                break
+            except OSError:
+                if proc.poll() is not None:
+                    pytest.fail(f"app exited: {proc.stderr.read()[-2000:]}")
+                time.sleep(0.1)
+        yield url
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+@pytest.fixture(scope="module")
+def browser():
+    with playwright.sync_playwright() as p:
+        try:
+            b = p.chromium.launch()
+        except Exception as exc:  # browser binary not installed
+            pytest.skip(f"Chromium for Playwright is not available: {exc}")
+        yield b
+        b.close()
+
+
+def _open(browser, url, **context_args):
+    context = browser.new_context(**context_args)
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda exc: errors.append(f"pageerror: {exc}"))
+    page.on(
+        "console",
+        lambda msg: (
+            errors.append(f"console.{msg.type}: {msg.text}") if msg.type == "error" else None
+        ),
+    )
+    page.goto(url)
+    return context, page, errors
+
+
+def _shot(page, name: str) -> None:
+    folder = os.environ.get("FEEDER_SCREENSHOTS")
+    if folder:
+        Path(folder).mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(Path(folder) / f"{name}.png"))
+
+
+def _run(page, line: str) -> None:
+    box = page.locator("#terminal .term-input")
+    box.fill(line)
+    box.press("Enter")
+
+
+def test_page_connects_without_errors(browser, app_url):
+    context, page, errors = _open(browser, app_url, viewport={"width": 1400, "height": 900})
+    try:
+        page.wait_for_selector('#conn[data-state="open"]', timeout=10_000)
+        page.wait_for_function(
+            "document.querySelector('#conn-text').textContent.includes('connected')",
+            timeout=10_000,
+        )
+        # the camera picture arrives and the overlay goes away
+        page.wait_for_function(
+            "document.querySelector('#camera img').naturalWidth > 0", timeout=10_000
+        )
+        page.wait_for_function(
+            "document.querySelector('#camera .overlay').hidden === true", timeout=10_000
+        )
+        page.wait_for_timeout(1500)  # let the status panel fill
+        _shot(page, "desktop")
+        assert errors == []
+    finally:
+        context.close()
+
+
+def test_terminal_commands_history_and_highlight(browser, app_url):
+    context, page, errors = _open(browser, app_url)
+    try:
+        page.wait_for_selector('#conn[data-state="open"]', timeout=10_000)
+        _run(page, "help")
+        page.wait_for_selector("#terminal .tok-cmd", timeout=5_000)  # commands highlighted
+        _run(page, "status")
+        page.wait_for_function(
+            "document.querySelector('#terminal').textContent.includes('stm clock')",
+            timeout=5_000,
+        )
+        box = page.locator("#terminal .term-input")
+        box.press("ArrowUp")
+        assert box.input_value() == "status"  # the last command, not the one before
+        box.press("ArrowUp")
+        assert box.input_value() == "help"
+        box.press("ArrowDown")
+        assert box.input_value() == "status"
+        assert errors == []
+    finally:
+        context.close()
+
+
+def test_gallery_buttons(browser, app_url):
+    context, page, errors = _open(browser, app_url, viewport={"width": 1400, "height": 900})
+    try:
+        page.wait_for_selector('#conn[data-state="open"]', timeout=10_000)
+        page.wait_for_timeout(3000)  # fake camera motion -> captures -> fake "bird" tags
+        page.get_by_role("button", name="Birds").click()
+        page.wait_for_selector(".gallery", state="visible", timeout=5_000)
+        page.wait_for_selector(".gallery img", timeout=10_000)
+        page.wait_for_timeout(800)
+        _shot(page, "gallery-birds")
+        assert "Birds" in page.locator(".gallery").inner_text()
+        page.keyboard.press("Escape")
+        page.wait_for_selector(".gallery", state="hidden", timeout=5_000)
+        page.get_by_role("button", name="Captures").click()
+        page.wait_for_selector(".gallery", state="visible", timeout=5_000)
+        assert errors == []
+    finally:
+        context.close()
+
+
+def test_phone_layout_fits_the_screen(browser, app_url):
+    context, page, errors = _open(
+        browser, app_url, viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True
+    )
+    try:
+        page.wait_for_selector('#conn[data-state="open"]', timeout=10_000)
+        page.wait_for_timeout(1500)
+        overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        _shot(page, "phone")
+        assert overflow <= 1, f"page is {overflow}px wider than the phone screen"
+        assert errors == []
+    finally:
+        context.close()
+
+
+def test_stats_view(browser, app_url):
+    context, page, errors = _open(browser, app_url, viewport={"width": 1400, "height": 900})
+    try:
+        page.wait_for_selector('#conn[data-state="open"]', timeout=10_000)
+        page.wait_for_timeout(4000)  # fake camera motion -> captures -> fake "bird" tags
+        page.get_by_role("button", name="Stats").click()
+        page.wait_for_selector(".stats", state="visible", timeout=5_000)
+        assert "Bird visits" in page.locator(".stats").inner_text()
+        # at least one visit -> a non-zero column in the time-of-day chart
+        page.wait_for_selector(".stats-hourly .stats-bar", timeout=15_000)
+        height = page.locator(".stats-hourly .stats-bar").first.evaluate("e => e.offsetHeight")
+        assert height > 0
+        page.locator(".stats-hourly .stats-slot").nth(0).hover()
+        _shot(page, "stats")
+        for days in ("7", "30", "14"):
+            page.locator(".stats .stats-range", has_text=days).click()
+            page.wait_for_selector(".stats-chart", timeout=5_000)
+        page.get_by_role("button", name="Table").click()
+        page.wait_for_selector(".stats table", timeout=5_000)
+        page.keyboard.press("Escape")
+        page.wait_for_selector(".stats", state="hidden", timeout=5_000)
+        assert errors == []
+    finally:
+        context.close()
+
+
+def test_species_labelling(browser, app_url):
+    context, page, errors = _open(browser, app_url, viewport={"width": 390, "height": 844})
+    try:
+        page.wait_for_selector('#conn[data-state="open"]', timeout=10_000)
+        page.wait_for_timeout(3000)  # fake camera motion -> captures -> fake "bird" tags
+        page.get_by_role("button", name="Captures").click()
+        page.wait_for_selector(".gallery", state="visible", timeout=5_000)
+        page.get_by_role("button", name="Label birds").click()
+        select = page.locator(".gallery .gallery-select").first
+        select.wait_for(state="visible", timeout=10_000)
+        select.select_option(label="Great tit · Parus major")
+        page.wait_for_function(
+            "document.querySelector('.gallery .gallery-save').textContent.includes('saved')",
+            timeout=5_000,
+        )
+        _shot(page, "labeling")
+        resp = page.request.get(f"{app_url}/api/captures?filter=birds")
+        assert resp.ok
+        labels = [lab for c in resp.json()["captures"] for lab in c.get("labels", [])]
+        assert any(lab["species"] == "great_tit" for lab in labels)
+        stats = page.request.get(f"{app_url}/api/labels").json()
+        assert stats["labeled_captures"] >= 1
+        assert errors == []
+    finally:
+        context.close()

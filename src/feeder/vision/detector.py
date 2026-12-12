@@ -60,7 +60,9 @@ class Detector(ABC):
     name: str
 
     @abstractmethod
-    def detect(self, image: np.ndarray, order: str = "BGR") -> list[Detection]:
+    def detect(
+        self, image: np.ndarray, order: str = "BGR", confidence: float | None = None
+    ) -> list[Detection]:
         """Detect objects in an (H, W, 3) uint8 image; result sorted by score, best first."""
 
 
@@ -196,7 +198,7 @@ class OnnxYoloDetector(Detector):
         self,
         model_path: Path,
         *,
-        confidence: float = 0.35,
+        confidence: float = 0.25,
         iou: float = 0.45,
         threads: int = 2,
         labels: Sequence[str] = COCO_NAMES,
@@ -238,7 +240,9 @@ class OnnxYoloDetector(Detector):
                 f"unsupported model output shape {out_shape}: expected {want} rows (YOLOv8/11)"
             )
 
-    def detect(self, image: np.ndarray, order: str = "BGR") -> list[Detection]:
+    def detect(
+        self, image: np.ndarray, order: str = "BGR", confidence: float | None = None
+    ) -> list[Detection]:
         """Run the model on one image and return detections, best first."""
         rgb = _to_rgb(image, order)
         height, width = rgb.shape[:2]
@@ -250,7 +254,7 @@ class OnnxYoloDetector(Detector):
             scale=scale,
             pad=pad,
             image_size=(width, height),
-            confidence=self._confidence,
+            confidence=self._confidence if confidence is None else confidence,
             iou=self._iou,
             labels=self._labels,
         )
@@ -261,14 +265,19 @@ class FakeDetector(Detector):
 
     name = "fake"
 
-    def detect(self, image: np.ndarray, order: str = "BGR") -> list[Detection]:
+    def detect(
+        self, image: np.ndarray, order: str = "BGR", confidence: float | None = None
+    ) -> list[Detection]:
         """Return one "bird" around the yellow square, or [] when it is not visible."""
         bgr = np.asarray(_to_rgb(image, order))[:, :, ::-1]
         mask = (bgr[:, :, 0] < 120) & (bgr[:, :, 1] > 200) & (bgr[:, :, 2] > 200)
         if mask.sum() < _FAKE_MIN_FRACTION * mask.size:
             return []
-        ys = np.flatnonzero(mask.any(axis=1))
-        xs = np.flatnonzero(mask.any(axis=0))
+        # Robust extent: ignore rows/columns with only a few stray pixels (JPEG ringing on the
+        # edges of the yellow colour bar), keep those with a real share of the square.
+        rows, cols = mask.sum(axis=1), mask.sum(axis=0)
+        ys = np.flatnonzero(rows >= 0.3 * rows.max())
+        xs = np.flatnonzero(cols >= 0.3 * cols.max())
         h, w = mask.shape
         box = (
             float(xs[0]) / w,

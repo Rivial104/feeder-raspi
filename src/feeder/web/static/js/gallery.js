@@ -40,11 +40,17 @@ const FILTERS = [
   ["all", "All"],
   ["animals", "Animals"],
   ["birds", "Birds"],
+  ["unlabeled", "Unlabeled"],
 ];
 
 const ANIMALS = new Set([
   "bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra", "giraffe",
 ]);
+
+const RECENT_KEY = "feeder.recentSpecies";
+const MAX_RECENT = 5;
+const ROW_COLORS = ["#3fb950", "#58a6ff", "#d29922", "#db61a2", "#a371f7", "#39c5cf"];
+const ADVANCE_MS = 400;
 
 function labelClass(label) {
   if (label === "bird") return "det-bird";
@@ -57,8 +63,49 @@ function best(detections) {
   return top;
 }
 
-// Photo inside an exactly-sized box (aspect ratio of the capture) plus overlay boxes.
-function photoFrame(item, src, className, detections, withTags) {
+function sameBox(a, b) {
+  if (!a || !b || a.length !== 4 || b.length !== 4) return false;
+  return a.every((v, i) => Math.abs(v - b[i]) < 0.02);
+}
+
+// One row per "bird" detection (detection order) plus rows for labels matching no detection.
+function buildRows(item) {
+  const labels = (item.labels || []).slice();
+  const rows = [];
+  for (const d of item.detections || []) {
+    if (d.label !== "bird") continue;
+    const at = labels.findIndex((l) => sameBox(l.box, d.box));
+    const species = at >= 0 ? labels.splice(at, 1)[0].species : "";
+    rows.push({ box: d.box, score: d.score, species });
+  }
+  for (const l of labels) rows.push({ box: l.box, score: null, species: l.species });
+  return rows;
+}
+
+function rowsDone(rows) {
+  return rows.length > 0 && rows.every((r) => r.species);
+}
+
+function loadRecent() {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    return Array.isArray(list) ? list.filter((x) => typeof x === "string") : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function saveRecent(list) {
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+  } catch (err) {
+    // storage unavailable (private mode): quick picks just are not remembered
+  }
+}
+
+// Photo inside an exactly-sized box (aspect ratio of the capture) plus overlay marks.
+// mark: { box, cls, tag, num, color }
+function photoFrame(item, src, className, marks) {
   const frame = el("span", `gallery-frame ${className}`);
   const ratio = (item.width || 16) / (item.height || 9);
   frame.style.aspectRatio = String(ratio);
@@ -66,14 +113,16 @@ function photoFrame(item, src, className, detections, withTags) {
   const img = el("img", "gallery-img");
   img.src = src;
   frame.append(img);
-  for (const d of detections) {
-    const [x0, y0, x1, y1] = d.box;
-    const box = el("span", `gallery-box ${labelClass(d.label)}`);
+  for (const m of marks) {
+    const [x0, y0, x1, y1] = m.box;
+    const box = el("span", `gallery-box ${m.cls}`);
     box.style.left = `${x0 * 100}%`;
     box.style.top = `${y0 * 100}%`;
     box.style.width = `${(x1 - x0) * 100}%`;
     box.style.height = `${(y1 - y0) * 100}%`;
-    if (withTags) box.append(el("span", "gallery-tag", `${d.label} ${Math.round(d.score * 100)}%`));
+    if (m.color) box.style.setProperty("--c", m.color);
+    if (m.num) box.append(el("span", "gallery-num", String(m.num)));
+    if (m.tag) box.append(el("span", "gallery-tag", m.tag));
     frame.append(box);
   }
   return { frame, img };
@@ -83,17 +132,29 @@ export class Gallery {
   constructor() {
     this.root = null;
     this._items = [];
+    this._cells = new Map();
     this._viewing = -1;
     this._lastDay = null;
     this._loading = false;
     this._done = false;
     this._paused = false;
     this._filter = "all";
+    this._species = [];
+    this._speciesById = new Map();
+    this._labelStats = null;
+    this._statsData = null;
+    this._rows = [];
+    this._labelMode = false;
+    this._advanceTimer = 0;
+    this._saveChain = Promise.resolve();
+    this._recent = loadRecent();
     this._onKey = (e) => this._keydown(e);
   }
 
   open({ filter = "all" } = {}) {
     if (!this.root) this._build();
+    this._loadSpecies();
+    this._refreshLabelStats();
     if (!this.root.hidden) {
       this._setFilter(filter);
       return;
@@ -109,6 +170,7 @@ export class Gallery {
 
   close() {
     if (!this.root || this.root.hidden) return;
+    this._labelMode = false;
     this._closeViewer();
     this.root.hidden = true;
     document.body.classList.remove("gallery-open");
@@ -127,27 +189,36 @@ export class Gallery {
     this.tabs = el("div", "gallery-tabs");
     this.tabBtns = new Map();
     for (const [key, label] of FILTERS) {
-      const tab = button(label, () => this._setFilter(key), "btn gallery-tab");
+      const tab = button(label, () => {
+        this._labelMode = false;
+        this._setFilter(key);
+      }, "btn gallery-tab");
       this.tabBtns.set(key, tab);
       this.tabs.append(tab);
     }
     this.stats = el("span", "gallery-stats muted");
     this.detNote = el("span", "gallery-note muted");
     this.detNote.hidden = true;
+    this.labelBtn = button("Label birds", () => this._startLabeling());
+    this.exportBtn = button("Export", () => this._export());
     this.pauseBtn = button("Pause", () => this._togglePause());
     this.pauseBtn.disabled = true;
     this.closeBtn = button("Close", () => this.close());
-    header.append(this.tabs, this.stats, this.pauseBtn, this.closeBtn, this.detNote);
+    header.append(
+      this.tabs, this.stats, this.labelBtn, this.exportBtn, this.pauseBtn, this.closeBtn, this.detNote,
+    );
 
     this.msg = el("div", "gallery-msg lvl-error");
     this.msg.hidden = true;
+    this.info = el("div", "gallery-info");
+    this.info.hidden = true;
     this.grid = el("div", "gallery-grid");
     this.empty = el("div", "gallery-empty muted", "No captures yet");
     this.empty.hidden = true;
     this.moreBtn = button("Load more", () => this._loadMore());
     this.moreBtn.hidden = true;
     const body = el("div", "gallery-body");
-    body.append(this.msg, this.grid, this.empty, this.moreBtn);
+    body.append(this.msg, this.info, this.grid, this.empty, this.moreBtn);
 
     this._buildViewer();
     this.root.append(header, body, this.viewer);
@@ -161,11 +232,14 @@ export class Gallery {
     this.prevBtn = button("Prev", () => this._step(-1));
     this.nextBtn = button("Next", () => this._step(1));
     this.caption = el("span", "gallery-caption");
+    this.progress = el("span", "gallery-progress");
+    this.skipBtn = button("Skip", () => this._advance());
     this.download = el("a", "btn", "Download");
     const back = button("Back", () => this._closeViewer());
-    bar.append(back, this.prevBtn, this.nextBtn, this.caption, this.download);
+    bar.append(back, this.prevBtn, this.nextBtn, this.skipBtn, this.caption, this.progress, this.download);
     this.stage = el("div", "gallery-stage");
-    this.viewer.append(bar, this.stage);
+    this.panel = el("div", "gallery-panel");
+    this.viewer.append(bar, this.stage, this.panel);
   }
 
   _setFilter(filter) {
@@ -181,10 +255,56 @@ export class Gallery {
       tab.classList.toggle("active", key === this._filter);
       tab.setAttribute("aria-pressed", String(key === this._filter));
     }
-    const names = { birds: "Birds", animals: "Animals" };
-    this.title.textContent = this._filter === "birds" ? "Birds" : "Captures";
+    const names = { birds: "Birds", animals: "Animals", unlabeled: "Unlabeled" };
+    this.title.textContent = names[this._filter] === "Birds" ? "Birds" : "Captures";
     this.root.setAttribute("aria-label", this.title.textContent);
-    this.empty.textContent = names[this._filter] ? `No ${names[this._filter].toLowerCase()} yet` : "No captures yet";
+    this.empty.textContent = this._filter === "unlabeled"
+      ? "No birds to label"
+      : names[this._filter] ? `No ${names[this._filter].toLowerCase()} yet` : "No captures yet";
+  }
+
+  // ---- species and labels ----
+
+  async _loadSpecies() {
+    if (this._species.length) return;
+    try {
+      const resp = await fetch("/api/species");
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      this._species = data.species || [];
+      this._speciesById = new Map(this._species.map((sp) => [sp.id, sp]));
+      if (this._viewing >= 0) this._renderPanel();
+      this._refreshTiles();
+    } catch (err) {
+      this._showError(`Could not load species list: ${err && err.message ? err.message : err}`);
+    }
+  }
+
+  async _refreshLabelStats() {
+    try {
+      const resp = await fetch("/api/labels");
+      if (!resp.ok) return;
+      this._labelStats = await resp.json();
+      this._paintStats();
+      this._paintProgress();
+    } catch (err) {
+      // the stats line simply stays without the label part
+    }
+  }
+
+  _speciesName(id) {
+    const sp = this._speciesById.get(id);
+    return sp ? sp.name : id;
+  }
+
+  _remember(id) {
+    if (!id) return;
+    this._recent = [id, ...this._recent.filter((x) => x !== id)].slice(0, MAX_RECENT);
+    saveRecent(this._recent);
+  }
+
+  _quickPicks() {
+    return this._recent.filter((id) => this._speciesById.has(id)).slice(0, MAX_RECENT);
   }
 
   // ---- data ----
@@ -203,18 +323,33 @@ export class Gallery {
     this.msg.hidden = !text;
   }
 
+  _showInfo(text) {
+    this.info.textContent = text;
+    this.info.hidden = !text;
+  }
+
   _renderStats(data) {
-    const s = data.stats;
-    this.stats.textContent =
-      `${s.count} photos · ${s.today} today · ${formatSize(s.bytes)} of ${formatSize(s.max_bytes)}`;
-    const birds = s.labels && s.labels.bird;
-    if (birds) this.stats.textContent += ` · ${birds} with birds`;
-    if (s.pending > 0) this.stats.textContent += ` · tagging ${s.pending}…`;
+    this._statsData = data;
+    this._paintStats();
     const det = data.detector;
     const off = det && det.ready === false;
     this.detNote.hidden = !off;
     if (off) this.detNote.textContent = `detector off: ${det.error || "disabled"}`;
     this._setPaused(data.paused);
+  }
+
+  _paintStats() {
+    const data = this._statsData;
+    if (!data) return;
+    const s = data.stats;
+    let text = `${s.count} photos · ${s.today} today · ${formatSize(s.bytes)} of ${formatSize(s.max_bytes)}`;
+    const birds = s.labels && s.labels.bird;
+    if (birds) text += ` · ${birds} with birds`;
+    if (this._labelStats) {
+      text += ` · ${this._labelStats.labeled_captures} labeled · ${this._labelStats.unlabeled_birds} to label`;
+    }
+    if (s.pending > 0) text += ` · tagging ${s.pending}…`;
+    this.stats.textContent = text;
   }
 
   _setPaused(paused) {
@@ -226,12 +361,14 @@ export class Gallery {
   async _reload() {
     this._reloadSeq = (this._reloadSeq || 0) + 1;
     this._items = [];
+    this._cells = new Map();
     this._lastDay = null;
     this._done = false;
     this.grid.textContent = "";
     this.moreBtn.hidden = true;
     this.empty.hidden = true;
     this._showError("");
+    this._showInfo("");
     this._loading = false;
     await this._loadMore();
   }
@@ -252,11 +389,47 @@ export class Gallery {
     } catch (err) {
       this._showError(err && err.message ? err.message : String(err));
     } finally {
-      if (seq !== this._reloadSeq) return;
-      this._loading = false;
-      this.moreBtn.disabled = false;
-      this.moreBtn.hidden = this._done || this._items.length === 0;
-      this.empty.hidden = this._items.length > 0 || !this.msg.hidden;
+      if (seq === this._reloadSeq) {
+        this._loading = false;
+        this.moreBtn.disabled = false;
+        this.moreBtn.hidden = this._done || this._items.length === 0;
+        this.empty.hidden = this._items.length > 0 || !this.msg.hidden || !this.info.hidden;
+      }
+    }
+  }
+
+  // The mark shown on a tile: the label matching the best detection, else the first label,
+  // else the best detection itself.
+  _tileMark(item) {
+    const top = best(item.detections);
+    const labels = item.labels || [];
+    if (labels.length) {
+      const match = top && labels.find((l) => sameBox(l.box, top.box));
+      const lab = match || labels[0];
+      return { box: lab.box, cls: "det-bird", tag: this._speciesName(lab.species) };
+    }
+    if (!top) return null;
+    return {
+      box: top.box, cls: labelClass(top.label), tag: `${top.label} ${Math.round(top.score * 100)}%`,
+    };
+  }
+
+  _fillCell(cell, item) {
+    cell.textContent = "";
+    const mark = this._tileMark(item);
+    const { frame, img } = photoFrame(item, item.thumb_url, "gallery-thumb", mark ? [mark] : []);
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.alt = `Capture at ${clock(item.time)}`;
+    cell.append(frame, el("span", "gallery-time", clock(item.time)));
+    if (!item.analyzed) cell.append(el("span", "gallery-pending", "…"));
+    if ((item.labels || []).length) cell.append(el("span", "gallery-check", "✓"));
+  }
+
+  _refreshTiles() {
+    for (const item of this._items) {
+      const cell = this._cells.get(item.id);
+      if (cell) this._fillCell(cell, item);
     }
   }
 
@@ -271,13 +444,8 @@ export class Gallery {
       this._items.push(item);
       const cell = el("button", "gallery-cell");
       cell.type = "button";
-      const top = best(item.detections);
-      const { frame, img } = photoFrame(item, item.thumb_url, "gallery-thumb", top ? [top] : [], true);
-      img.loading = "lazy";
-      img.decoding = "async";
-      img.alt = `Capture at ${clock(item.time)}`;
-      cell.append(frame, el("span", "gallery-time", clock(item.time)));
-      if (!item.analyzed) cell.append(el("span", "gallery-pending", "…"));
+      this._fillCell(cell, item);
+      this._cells.set(item.id, cell);
       cell.addEventListener("click", () => this._view(index));
       this.grid.append(cell);
     }
@@ -298,20 +466,236 @@ export class Gallery {
     }
   }
 
+  // ---- labelling mode and export ----
+
+  async _startLabeling() {
+    this._labelMode = true;
+    this._closeViewer();
+    this._filter = "unlabeled";
+    this._syncFilter();
+    await this._reload();
+    if (!this._labelMode) return;
+    if (this._items.length) this._view(0);
+    else if (this.msg.hidden) this._showInfo("All birds are labelled");
+  }
+
+  async _export() {
+    this._showError("");
+    try {
+      const resp = await fetch("/api/labels");
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      this._labelStats = data;
+      this._paintStats();
+      if (!(data.labeled_captures > 0)) {
+        this._showInfo("No labels yet");
+        return;
+      }
+    } catch (err) {
+      this._showError(`Could not export: ${err && err.message ? err.message : err}`);
+      return;
+    }
+    this._showInfo("");
+    const link = el("a");
+    link.href = "/api/dataset.zip";
+    link.download = "feeder-dataset.zip";
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }
+
   // ---- viewer ----
+
+  _viewMarks(item) {
+    const marks = [];
+    for (const d of item.detections || []) {
+      if (d.label === "bird") continue;
+      marks.push({
+        box: d.box, cls: labelClass(d.label), tag: `${d.label} ${Math.round(d.score * 100)}%`,
+      });
+    }
+    this._rows.forEach((row, i) => {
+      marks.push({
+        box: row.box,
+        cls: "det-bird",
+        num: i + 1,
+        color: ROW_COLORS[i % ROW_COLORS.length],
+        tag: row.species
+          ? this._speciesName(row.species)
+          : `bird${row.score === null ? "" : ` ${Math.round(row.score * 100)}%`}`,
+      });
+    });
+    return marks;
+  }
+
+  _renderPhoto() {
+    const item = this._items[this._viewing];
+    if (!item) return;
+    this.stage.textContent = "";
+    this.stage.append(photoFrame(item, item.url, "gallery-photo", this._viewMarks(item)).frame);
+  }
+
+  _renderPanel() {
+    this.panel.textContent = "";
+    this.panel.hidden = this._rows.length === 0;
+    this._rows.forEach((row, i) => this.panel.append(this._buildRow(row, i)));
+    this.status = el("div", "gallery-save muted");
+    this.panel.append(this.status);
+  }
+
+  _buildRow(row, i) {
+    const wrap = el("div", "gallery-row");
+    const head = el("div", "gallery-row-head");
+    const swatch = el("span", "gallery-swatch", String(i + 1));
+    swatch.style.background = ROW_COLORS[i % ROW_COLORS.length];
+    head.append(
+      swatch,
+      el("span", "gallery-score muted", row.score === null ? "label" : `bird ${Math.round(row.score * 100)}%`),
+    );
+    const select = el("select", "gallery-select");
+    select.setAttribute("aria-label", `Species of bird ${i + 1}`);
+    const known = new Set();
+    const add = (value, text) => {
+      const o = el("option", "", text);
+      o.value = value;
+      select.append(o);
+    };
+    add("", "— choose —");
+    for (const sp of this._species) {
+      known.add(sp.id);
+      add(sp.id, sp.latin ? `${sp.name} · ${sp.latin}` : sp.name);
+    }
+    if (row.species && !known.has(row.species)) add(row.species, row.species);
+    select.value = row.species || "";
+    select.addEventListener("change", () => {
+      this._setSpecies(row, select.value);
+      select.blur();
+    });
+    row.select = select;
+    head.append(select);
+    wrap.append(head);
+
+    const picks = el("div", "gallery-picks");
+    this._quickPicks().forEach((id, n) => {
+      const b = button(`${n + 1} ${this._speciesName(id)}`, () => {
+        select.value = id;
+        this._setSpecies(row, id);
+      }, "btn gallery-pick");
+      picks.append(b);
+    });
+    wrap.append(picks);
+    return wrap;
+  }
+
+  _setSpecies(row, species) {
+    row.species = species;
+    if (row.select) row.select.value = species;
+    this._remember(species);
+    this._renderPhoto();
+    this._save();
+  }
+
+  _save() {
+    const item = this._items[this._viewing];
+    if (!item) return;
+    const rows = this._rows;
+    const labels = rows.filter((r) => r.species).map((r) => ({ box: r.box, species: r.species }));
+    this._setStatus("saving…", false);
+    this._saveChain = this._saveChain.then(async () => {
+      try {
+        const resp = await fetch(`${API_URL}/${item.id}/labels`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ labels }),
+        });
+        if (!resp.ok) {
+          let detail = "";
+          try {
+            const body = await resp.json();
+            if (typeof body.detail === "string") detail = `: ${body.detail}`;
+          } catch (err) {
+            // no JSON body
+          }
+          throw new Error(`HTTP ${resp.status}${detail}`);
+        }
+        const updated = await resp.json();
+        item.labels = updated.labels || [];
+        const cell = this._cells.get(item.id);
+        if (cell) this._fillCell(cell, item);
+        if (this._rows === rows) this._setStatus("saved ✓", false);
+        this._refreshLabelStats();
+        if (this._labelMode && this._rows === rows && rowsDone(rows)) this._scheduleAdvance(rows);
+      } catch (err) {
+        if (this._rows === rows) {
+          this._setStatus(`Not saved: ${err && err.message ? err.message : err}`, true);
+        }
+      }
+    });
+  }
+
+  _setStatus(text, isError) {
+    if (!this.status) return;
+    this.status.textContent = text;
+    this.status.classList.toggle("lvl-error", isError);
+  }
+
+  _scheduleAdvance(rows) {
+    clearTimeout(this._advanceTimer);
+    this._advanceTimer = setTimeout(() => {
+      if (this._rows === rows && this._viewing >= 0) this._advance();
+    }, ADVANCE_MS);
+  }
+
+  _paintProgress() {
+    const n = this._labelStats ? this._labelStats.unlabeled_birds : null;
+    this.progress.textContent = this._labelMode && n !== null ? `${n} to label` : "";
+    this.skipBtn.hidden = !this._labelMode;
+  }
+
+  _isDone(item) {
+    return rowsDone(buildRows(item));
+  }
+
+  // Next photo (older) that still has a bird without a species; loads more pages as needed.
+  async _advance() {
+    clearTimeout(this._advanceTimer);
+    const seq = this._reloadSeq;
+    let i = this._viewing + 1;
+    while (this._viewing >= 0 && seq === this._reloadSeq) {
+      if (i >= this._items.length) {
+        const before = this._items.length;
+        await this._loadMore();
+        if (this._items.length === before) break;
+        continue;
+      }
+      if (!this._isDone(this._items[i])) {
+        this._view(i);
+        return;
+      }
+      i += 1;
+    }
+    if (this._viewing < 0 || seq !== this._reloadSeq) return;
+    this._closeViewer();
+    this._showInfo("All birds are labelled");
+    this.empty.hidden = true;
+  }
 
   _view(index) {
     const item = this._items[index];
     if (!item) return;
+    clearTimeout(this._advanceTimer);
     this._viewing = index;
-    this.stage.textContent = "";
-    this.stage.append(photoFrame(item, item.url, "gallery-photo", item.detections || [], true).frame);
+    this._rows = buildRows(item);
+    this._renderPhoto();
+    this._renderPanel();
+    this._showInfo("");
     this.caption.textContent =
       `${dayLabel(item.time)} ${clock(item.time)} · event ${item.event_id} · score ${item.score}`;
     this.download.href = item.url;
     this.download.download = `feeder-${item.id}.jpg`;
     this.prevBtn.disabled = index <= 0;
     this.nextBtn.disabled = index >= this._items.length - 1 && this._done;
+    this._paintProgress();
     this.viewer.hidden = false;
   }
 
@@ -327,9 +711,13 @@ export class Gallery {
   }
 
   _closeViewer() {
+    clearTimeout(this._advanceTimer);
     if (this.viewer.hidden) return false;
     this.viewer.hidden = true;
     this.stage.textContent = "";
+    this.panel.textContent = "";
+    this._rows = [];
+    this.status = null;
     this._viewing = -1;
     return true;
   }
@@ -341,6 +729,14 @@ export class Gallery {
       this._step(-1);
     } else if (this._viewing >= 0 && e.key === "ArrowRight") {
       this._step(1);
+    } else if (this._viewing >= 0 && !e.ctrlKey && !e.metaKey && !e.altKey
+      && e.target.tagName !== "SELECT" && /^[1-5]$/.test(e.key)) {
+      const id = this._quickPicks()[Number(e.key) - 1];
+      const row = this._rows.find((r) => !r.species);
+      if (id && row) this._setSpecies(row, id);
+    } else if (this._viewing >= 0 && !e.ctrlKey && !e.metaKey && !e.altKey
+      && e.target.tagName !== "SELECT" && e.key === "s") {
+      this._advance();
     } else {
       return;
     }

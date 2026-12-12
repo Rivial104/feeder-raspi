@@ -36,7 +36,7 @@ min_area = 0.005            # jaka część obrazu musi się zmienić (czułoś�
 [detector]                  # rozpoznawanie ptaków/zwierząt na zdjęciach (etap 10.2)
 enabled = true
 model = "models/yolo11n.onnx"  # względem storage.data_dir; eksport: tools/export_yolo.sh
-confidence = 0.35           # minimalna pewność wykrycia
+confidence = 0.25           # minimalna pewność wykrycia (niżej: więcej wykryć i pomyłek)
 threads = 2
 
 [vision]                    # (później)

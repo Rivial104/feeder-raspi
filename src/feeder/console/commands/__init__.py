@@ -12,8 +12,10 @@ def default_commands() -> list[ConsoleCommand]:
     from feeder.console.commands.cmd import CmdCommand
     from feeder.console.commands.config import ConfigCommand
     from feeder.console.commands.help import HelpCommand
+    from feeder.console.commands.labels import LabelsCommand
     from feeder.console.commands.link import LinkCommand
     from feeder.console.commands.log import LogCommand
+    from feeder.console.commands.stats import StatsCommand
     from feeder.console.commands.status import StatusCommand
 
     return [
@@ -24,6 +26,8 @@ def default_commands() -> list[ConsoleCommand]:
         LinkCommand(),
         CameraCommand(),
         CapturesCommand(),
+        LabelsCommand(),
+        StatsCommand(),
         LogCommand(),
         ClearCommand(),
     ]

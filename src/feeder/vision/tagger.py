@@ -21,7 +21,7 @@ import simplejpeg
 
 from feeder.core.eventlog import EventLog
 from feeder.core.lifecycle import Service
-from feeder.vision.detector import ANIMAL_LABELS, Detector, DetectorError
+from feeder.vision.detector import ANIMAL_LABELS, Detection, Detector, DetectorError
 from feeder.vision.store import Capture, CaptureStore
 
 log = logging.getLogger(__name__)
@@ -60,6 +60,7 @@ class TaggingService(Service):
         self._queue: queue.Queue[int | None] = queue.Queue(QUEUE_SIZE)
         self._thread: threading.Thread | None = None
         self._announced: deque[int] = deque(maxlen=200)  # event ids already logged
+        self._detector: Detector | None = None
         self.detector_name: str | None = None
         self.ready = False
         self.error: str | None = None
@@ -106,6 +107,7 @@ class TaggingService(Service):
             self.error = str(exc)
             log.exception("detector failed to load")
             return
+        self._detector = detector
         self.detector_name = detector.name
         self.ready = True
         log.info("detector ready: %s", detector.name)
@@ -158,6 +160,18 @@ class TaggingService(Service):
                     "detector",
                     f"motion event {capture.event_id}: {best.label} ({best.score:.0%})",
                 )
+
+    def analyze(self, capture_id: int, confidence: float) -> list[Detection]:
+        """Run the detector on a stored photo with a custom threshold, without storing anything.
+        For diagnosis (`captures detect`); call it from a worker thread, it takes ~0.1-0.3 s."""
+        detector = self._detector
+        if detector is None:
+            raise RuntimeError(f"detector not ready: {self.error or 'still loading'}")
+        capture = self._store.get(capture_id)
+        if capture is None:
+            raise LookupError(f"no capture with id {capture_id}")
+        data = self._store.file_path(capture).read_bytes()
+        return detector.detect(decode_for_detection(data), "BGR", confidence=confidence)
 
     def stats(self) -> dict[str, Any]:
         return {

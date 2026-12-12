@@ -7,3 +7,7 @@ __pycache__/
 build/
 dist/
 /data/
+
+# detector models (exported on a PC, copied to the Pi; not part of the repo)
+*.onnx
+*.pt

@@ -9,11 +9,14 @@ import os
 import sqlite3
 import tempfile
 import threading
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from feeder.vision.species import is_known
 
 log = logging.getLogger(__name__)
 
@@ -34,7 +37,7 @@ CREATE INDEX IF NOT EXISTS idx_captures_ts ON captures (ts);
 CREATE INDEX IF NOT EXISTS idx_captures_event ON captures (event_id);
 """
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 
 _MIGRATION_1 = """
 CREATE TABLE IF NOT EXISTS detections (
@@ -50,6 +53,27 @@ CREATE TABLE IF NOT EXISTS detections (
 CREATE INDEX IF NOT EXISTS idx_detections_label ON detections (label, capture_id);
 CREATE INDEX IF NOT EXISTS idx_detections_capture ON detections (capture_id);
 """
+
+_MIGRATION_2 = """
+CREATE TABLE IF NOT EXISTS labels (
+    id INTEGER PRIMARY KEY,
+    capture_id INTEGER NOT NULL REFERENCES captures(id) ON DELETE CASCADE,
+    species TEXT NOT NULL,
+    x0 REAL,
+    y0 REAL,
+    x1 REAL,
+    y1 REAL,
+    author TEXT,
+    ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_labels_species ON labels (species);
+CREATE INDEX IF NOT EXISTS idx_labels_capture ON labels (capture_id);
+"""
+
+_UNLABELED_BIRD = (
+    "EXISTS (SELECT 1 FROM detections d WHERE d.capture_id = captures.id AND d.label = 'bird')"
+    " AND NOT EXISTS (SELECT 1 FROM labels l WHERE l.capture_id = captures.id)"
+)
 
 _COLUMNS = "id, ts, event_id, path, thumb_path, score, bbox, width, height, bytes, analyzed"
 
@@ -75,6 +99,24 @@ class StoredDetection:
 
 
 @dataclass(frozen=True)
+class StoredLabel:
+    """A species label drawn by a person on a photo (box normalised 0..1)."""
+
+    species: str
+    box: tuple[float, float, float, float]
+    author: str | None
+    ts: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "box": [round(v, 4) for v in self.box],
+            "species": self.species,
+            "author": self.author,
+            "time": _iso(self.ts),
+        }
+
+
+@dataclass(frozen=True)
 class Capture:
     """One stored photo with its thumbnail."""
 
@@ -90,9 +132,10 @@ class Capture:
     bytes: int
     analyzed: bool = False
     detections: tuple[StoredDetection, ...] = field(default=())
+    labels: tuple[StoredLabel, ...] = field(default=())
 
     @property
-    def labels(self) -> list[str]:
+    def detected(self) -> list[str]:
         """Unique detected labels, best score first."""
         seen: dict[str, None] = {}
         for det in sorted(self.detections, key=lambda d: -d.score):
@@ -114,6 +157,7 @@ class Capture:
             "thumb_url": f"/captures/{self.id}/thumb.jpg",
             "analyzed": self.analyzed,
             "detections": [d.to_dict() for d in self.detections],
+            "labels": [lb.to_dict() for lb in self.labels],
         }
 
 
@@ -150,6 +194,10 @@ def _migrate(db: sqlite3.Connection) -> None:
             if "analyzed" not in cols:
                 db.execute("ALTER TABLE captures ADD COLUMN analyzed INTEGER NOT NULL DEFAULT 0")
             for stmt in _MIGRATION_1.split(";"):
+                if stmt.strip():
+                    db.execute(stmt)
+        if version < 2:
+            for stmt in _MIGRATION_2.split(";"):
                 if stmt.strip():
                     db.execute(stmt)
         db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
@@ -287,11 +335,11 @@ class CaptureStore:
             ).fetchone()
             if not row:
                 return None
-            return self._with_detections(db, [_row_to_capture(row)])[0]
+            return self._with_children(db, [_row_to_capture(row)])[0]
 
     @staticmethod
-    def _with_detections(db: sqlite3.Connection, caps: list[Capture]) -> list[Capture]:
-        """Attach detections to captures using a single query."""
+    def _with_children(db: sqlite3.Connection, caps: list[Capture]) -> list[Capture]:
+        """Attach detections and labels to captures (one query each, not one per capture)."""
         if not caps:
             return caps
         marks = ",".join("?" * len(caps))
@@ -304,7 +352,89 @@ class CaptureStore:
         for cid, label, score, x0, y0, x1, y1 in rows:
             box = (x0 or 0.0, y0 or 0.0, x1 or 0.0, y1 or 0.0)
             by_id.setdefault(cid, []).append(StoredDetection(label, score, box))
-        return [replace(c, detections=tuple(by_id.get(c.id, ()))) for c in caps]
+        lab_by_id: dict[int, list[StoredLabel]] = {}
+        rows = db.execute(
+            f"SELECT capture_id, species, x0, y0, x1, y1, author, ts FROM labels"
+            f" WHERE capture_id IN ({marks}) ORDER BY capture_id, id",
+            [c.id for c in caps],
+        )
+        for cid, species, x0, y0, x1, y1, author, ts in rows:
+            box = (x0 or 0.0, y0 or 0.0, x1 or 0.0, y1 or 0.0)
+            lab_by_id.setdefault(cid, []).append(StoredLabel(species, box, author, ts))
+        return [
+            replace(
+                c,
+                detections=tuple(by_id.get(c.id, ())),
+                labels=tuple(lab_by_id.get(c.id, ())),
+            )
+            for c in caps
+        ]
+
+    def set_labels(
+        self, capture_id: int, labels: Iterable[dict[str, Any]], author: str | None
+    ) -> None:
+        """Replace all species labels of a capture; unknown id is ignored.
+
+        Each item is {"box": [x0, y0, x1, y1] within 0..1, "species": known id};
+        anything else raises ValueError and leaves the old labels untouched.
+        """
+        rows = []
+        for item in labels:
+            species = str(item["species"])
+            if not is_known(species):
+                raise ValueError(f"unknown species {species!r}")
+            box = tuple(float(v) for v in item["box"])
+            if len(box) != 4 or not all(0.0 <= v <= 1.0 for v in box):
+                raise ValueError("box must be four numbers between 0 and 1")
+            if box[2] <= box[0] or box[3] <= box[1]:
+                raise ValueError("box must have x1 > x0 and y1 > y0")
+            rows.append((species, *box))
+        now = time.time()
+        with self._lock:
+            db = self._conn()
+            try:
+                if not db.execute("SELECT 1 FROM captures WHERE id = ?", (capture_id,)).fetchone():
+                    return
+                db.execute("DELETE FROM labels WHERE capture_id = ?", (capture_id,))
+                db.executemany(
+                    "INSERT INTO labels (capture_id, species, x0, y0, x1, y1, author, ts)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    [(capture_id, *r, author, now) for r in rows],
+                )
+                db.commit()
+            except BaseException:
+                with contextlib.suppress(sqlite3.Error):
+                    db.rollback()
+                raise
+
+    def label_summary(self) -> dict[str, Any]:
+        """Labelled photos, label count per species and bird photos still without labels."""
+        with self._lock:
+            db = self._conn()
+            labeled = db.execute("SELECT COUNT(DISTINCT capture_id) FROM labels").fetchone()[0]
+            per = db.execute(
+                "SELECT species, COUNT(*) AS n FROM labels"
+                " GROUP BY species ORDER BY n DESC, species"
+            ).fetchall()
+            unlabeled = db.execute(
+                f"SELECT COUNT(*) FROM captures WHERE {_UNLABELED_BIRD}"
+            ).fetchone()[0]
+        return {
+            "labeled_captures": labeled,
+            "per_species": {sp: n for sp, n in per},
+            "unlabeled_birds": unlabeled,
+        }
+
+    def dataset_rows(self) -> list[tuple[Capture, StoredLabel]]:
+        """Every label with its capture (without detections), oldest capture first."""
+        with self._lock:
+            db = self._conn()
+            rows = db.execute(
+                f"SELECT {_COLUMNS} FROM captures WHERE id IN (SELECT capture_id FROM labels)"
+                " ORDER BY id"
+            ).fetchall()
+            caps = self._with_children(db, [_row_to_capture(r) for r in rows])
+        return [(c, lb) for c in caps for lb in c.labels]
 
     def set_detections(self, capture_id: int, detections: Iterable[Any]) -> None:
         """Replace the detections of a capture and mark it analyzed; unknown id is ignored."""
@@ -366,11 +496,13 @@ class CaptureStore:
         before_id: int | None = None,
         label: str | None = None,
         labels: Iterable[str] | None = None,
+        unlabeled: bool = False,
     ) -> list[Capture]:
         """Newest captures first; pass before_id to page backwards.
 
         label/labels restrict to captures with a detection of that label (any of them);
-        an empty labels collection means no label filter.
+        an empty labels collection means no label filter. unlabeled keeps only captures with a
+        "bird" detection and no species labels.
         """
         wanted = ([label] if label is not None else []) + list(labels or [])
         where: list[str] = []
@@ -382,6 +514,8 @@ class CaptureStore:
             marks = ",".join("?" * len(wanted))
             where.append(f"id IN (SELECT capture_id FROM detections WHERE label IN ({marks}))")
             args.extend(wanted)
+        if unlabeled:
+            where.append(_UNLABELED_BIRD)
         sql = f"SELECT {_COLUMNS} FROM captures"
         if where:
             sql += " WHERE " + " AND ".join(where)
@@ -390,7 +524,27 @@ class CaptureStore:
         with self._lock:
             db = self._conn()
             rows = db.execute(sql, args).fetchall()
-            return self._with_detections(db, [_row_to_capture(r) for r in rows])
+            return self._with_children(db, [_row_to_capture(r) for r in rows])
+
+    def visits(self, since_ts: float, labels: Iterable[str]) -> list[tuple[int, float, int]]:
+        """Motion events with a detection of any of labels since since_ts.
+
+        Returns (event_id, first_ts, photos) ordered by first_ts: first_ts is the earliest
+        labelled capture of the event, photos the number of its labelled captures.
+        """
+        wanted = list(dict.fromkeys(labels))
+        if not wanted:
+            return []
+        marks = ",".join("?" * len(wanted))
+        sql = (
+            "SELECT c.event_id, MIN(c.ts) AS first_ts, COUNT(*) AS photos FROM captures c"
+            " WHERE c.ts >= ? AND EXISTS (SELECT 1 FROM detections d"
+            f" WHERE d.capture_id = c.id AND d.label IN ({marks}))"
+            " GROUP BY c.event_id ORDER BY first_ts, c.event_id"
+        )
+        with self._lock:
+            rows = self._conn().execute(sql, [since_ts, *wanted]).fetchall()
+        return [(int(e), float(t), int(n)) for e, t, n in rows]
 
     def stats(self) -> dict[str, Any]:
         """Return counts, sizes and time range of stored captures."""
@@ -427,10 +581,13 @@ class CaptureStore:
                 return 0
             victims: list[tuple[int, str, str]] = []
             chosen: set[int] = set()
-            # First "nothing seen" captures (analyzed, no detections), then oldest overall.
+            # "Nothing seen" captures first, then oldest unlabelled, labelled ones as a last resort.
+            no_labels = "NOT EXISTS (SELECT 1 FROM labels l WHERE l.capture_id = captures.id)"
             queries = (
                 "SELECT id, path, thumb_path, bytes FROM captures WHERE analyzed = 1"
                 " AND NOT EXISTS (SELECT 1 FROM detections d WHERE d.capture_id = captures.id)"
+                f" AND {no_labels} ORDER BY ts, id",
+                f"SELECT id, path, thumb_path, bytes FROM captures WHERE {no_labels}"
                 " ORDER BY ts, id",
                 "SELECT id, path, thumb_path, bytes FROM captures ORDER BY ts, id",
             )

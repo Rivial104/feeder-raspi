@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
@@ -48,13 +49,48 @@ class CapturesCommand(ConsoleCommand):
     name = "captures"
     aliases = ("cap",)
     summary = "motion photos: status, birds, pause, resume"
-    usage = "captures [pause|resume|birds [N]]"
+    usage = "captures [pause|resume|birds [N]|detect ID [MIN]]"
     help = (
         "Show the state of motion-triggered photos and the latest ones.\n"
         "`captures birds [N]` lists the newest photos with birds (default 5, max 50).\n"
-        "`captures pause` stops taking photos, `captures resume` starts again."
+        "`captures pause` stops taking photos, `captures resume` starts again.\n"
+        "`captures detect ID [MIN]` re-runs the detector on photo ID and lists everything it sees\n"
+        "with confidence >= MIN (default 0.05), e.g. to see why a bird was not tagged."
     )
-    subcommands = ("pause", "resume", "birds")
+    subcommands = ("pause", "resume", "birds", "detect")
+
+    async def _detect(self, args: Sequence[str], ctx: CommandContext) -> ConsoleOutput:
+        """Re-run the detector on one stored photo with a low threshold: what does it see?"""
+        try:
+            capture_id = int(args[0])
+            minimum = float(args[1]) if len(args) > 1 else 0.05
+        except ValueError:
+            raise UsageError("detect takes a capture id and an optional threshold 0-1") from None
+        if not 0 < minimum <= 1:
+            raise UsageError("the threshold must be between 0 and 1")
+        service = ctx.captures
+        out = ConsoleOutput()
+        tagger = getattr(service, "tagger", None) if service is not None else None
+        if tagger is None:
+            return out.info("the detector is disabled")
+        try:
+            found = await asyncio.to_thread(tagger.analyze, capture_id, minimum)
+        except (LookupError, RuntimeError, OSError) as exc:
+            return out.error(str(exc))
+        out.info(f"capture {capture_id}: everything the model sees with confidence >= {minimum:g}")
+        if not found:
+            return out.warn("nothing at all: check the photo (light, focus, size of the subject)")
+        for d in found[:15]:
+            x0, y0, x1, y1 = d.box
+            level = Level.OK if d.label == "bird" else Level.INFO
+            out.add(
+                level,
+                f"{d.label:<14}{d.score:>4.0%}   box {x0:.2f} {y0:.2f} {x1:.2f} {y1:.2f}"
+                f"   ({(x1 - x0) * 100:.0f}% x {(y1 - y0) * 100:.0f}% of the photo)",
+            )
+        if len(found) > 15:
+            out.info(f"... and {len(found) - 15} more")
+        return out.info("stored tags are unchanged (they use [detector] confidence)")
 
     async def execute(self, args: Sequence[str], ctx: CommandContext) -> ConsoleOutput:
         """Show the status, or pause/resume taking photos."""
@@ -64,8 +100,10 @@ class CapturesCommand(ConsoleCommand):
             count = _birds_count(args)
         elif args[0] in ("pause", "resume") and len(args) == 1:
             count = 0
+        elif args[0] == "detect" and 2 <= len(args) <= 3:
+            return await self._detect(args[1:], ctx)
         else:
-            raise UsageError("expected nothing, pause, resume or birds [N]")
+            raise UsageError("expected nothing, pause, resume, birds [N] or detect ID [MIN]")
         out = ConsoleOutput()
         service = ctx.captures
         if service is None:

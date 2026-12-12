@@ -74,7 +74,7 @@ class DetectorSettings:
     enabled: bool = True
     backend: Literal["onnx", "fake"] = "onnx"
     model: str = "models/yolo11n.onnx"  # relative to storage.data_dir, or absolute
-    confidence: float = 0.35
+    confidence: float = 0.25  # Ultralytics default; lower finds more, with more mistakes
     threads: int = 2
     backlog: int = (
         200  # untagged captures (e.g. from before the model was installed) to tag at start

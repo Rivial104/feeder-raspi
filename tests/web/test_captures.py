@@ -198,3 +198,218 @@ def test_filter_invalid(client, value):
 
 def test_response_has_detector_info(client):
     assert client.get("/api/captures").json()["detector"] == {"enabled": False}
+
+
+# ---- /api/stats ----------------------------------------------------------------------------
+
+
+def _local(days_ago: int, hour: int, minute: int = 0) -> float:
+    from datetime import datetime, timedelta
+
+    day = datetime.now().replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return (day - timedelta(days=days_ago)).timestamp()
+
+
+def _seed(store, ts, event_id, *labels):
+    cap = store.add(b"p", b"t", ts=ts, event_id=event_id, score=0.1, bbox=None, width=1, height=1)
+    store.set_detections(cap.id, [{"label": x, "score": 0.9, "box": (0, 0, 1, 1)} for x in labels])
+
+
+@pytest.fixture
+def stats_client(rig, tmp_path):
+    store = CaptureStore(tmp_path / "stats", max_bytes=10_000_000)
+    store.open()
+    _seed(store, _local(1, 8, 5), 1, "bird")
+    _seed(store, _local(1, 8, 6), 1, "bird")
+    _seed(store, _local(0, 8, 10), 2, "bird")
+    _seed(store, _local(0, 13, 10), 3, "bird")
+    _seed(store, _local(0, 13, 20), 3, "bird")
+    _seed(store, _local(0, 13, 30), 3, "bird")
+    _seed(store, _local(0, 9, 0), 4, "cat")
+    _seed(store, _local(30, 8, 0), 5, "bird")  # outside a 14 day window
+    svc = CaptureService(store, MotionDetector(), CaptureSettings(), events=None)
+    yield make_client(rig, svc)
+    store.close()
+
+
+def test_stats_shape_and_counts(stats_client):
+    data = stats_client.get("/api/stats").json()
+    assert data["label"] == "bird" and data["days"] == 14
+    assert len(data["daily"]) == 14 and len(data["hourly"]) == 24
+    assert [h["hour"] for h in data["hourly"]] == list(range(24))
+    assert data["daily"][-1] == {"date": data["daily"][-1]["date"], "visits": 2, "photos": 4}
+    assert data["daily"][-2]["visits"] == 1 and data["daily"][-2]["photos"] == 2
+    assert [d["visits"] for d in data["daily"][:-2]] == [0] * 12
+    dates = [d["date"] for d in data["daily"]]
+    assert dates == sorted(dates) and dates[-1] == __import__("datetime").date.today().isoformat()
+    assert data["hourly"][8]["visits"] == 2 and data["hourly"][13]["visits"] == 1
+    assert sum(h["visits"] for h in data["hourly"]) == 3
+    assert data["total_visits"] == 3 and data["today"] == 2
+    assert data["busiest_hour"] == 8
+    assert data["feed_times"] == ["08:00", "13:00", "18:00"]
+
+
+def test_stats_window_and_days(stats_client):
+    data = stats_client.get("/api/stats?days=1").json()
+    assert len(data["daily"]) == 1 and data["total_visits"] == 2
+    wide = stats_client.get("/api/stats?days=90").json()
+    assert len(wide["daily"]) == 90 and wide["total_visits"] == 4
+
+
+def test_stats_labels(stats_client):
+    assert stats_client.get("/api/stats?label=cat").json()["total_visits"] == 1
+    animals = stats_client.get("/api/stats?label=animals").json()
+    assert animals["label"] == "animals" and animals["total_visits"] == 4
+    assert stats_client.get("/api/stats?label=dog").json()["busiest_hour"] is None
+
+
+def test_stats_busiest_tie_earliest_and_empty(rig, tmp_path):
+    store = CaptureStore(tmp_path / "tie", max_bytes=10_000_000)
+    store.open()
+    client = make_client(rig, CaptureService(store, MotionDetector(), CaptureSettings()))
+    empty = client.get("/api/stats").json()
+    assert empty["busiest_hour"] is None and empty["total_visits"] == 0 and empty["today"] == 0
+    assert all(d["visits"] == 0 for d in empty["daily"])
+    _seed(store, _local(0, 15), 1, "bird")
+    _seed(store, _local(0, 7), 2, "bird")
+    assert client.get("/api/stats").json()["busiest_hour"] == 7
+    store.close()
+
+
+@pytest.mark.parametrize(
+    "query", ["days=0", "days=91", "days=x", "label=Bird", "label=a%2Fb", "label="]
+)
+def test_stats_validates_query(stats_client, query):
+    assert stats_client.get(f"/api/stats?{query}").status_code == 422
+
+
+def test_stats_disabled(rig):
+    resp = make_client(rig, None).get("/api/stats")
+    assert resp.status_code == 503 and resp.json() == {"detail": "captures are disabled"}
+
+
+# --- species labelling -------------------------------------------------------------------
+
+import io  # noqa: E402
+import zipfile  # noqa: E402
+
+import numpy as np  # noqa: E402
+import simplejpeg  # noqa: E402
+
+BOX = [0.25, 0.25, 0.5, 0.5]
+
+
+@pytest.fixture
+def photo_service(tmp_path):
+    store = CaptureStore(tmp_path / "caps", max_bytes=10_000_000)
+    store.open()
+    img = np.full((200, 400, 3), 128, dtype=np.uint8)
+    jpeg = bytes(simplejpeg.encode_jpeg(img, quality=90, colorspace="BGR"))
+    for i in range(3):
+        cap = store.add(
+            jpeg, b"t", ts=NOW + i, event_id=i + 1, score=0.1, bbox=None, width=400, height=200
+        )
+        store.set_detections(cap.id, [{"label": "bird", "score": 0.9, "box": BOX}])
+    yield CaptureService(store, MotionDetector(), CaptureSettings(), events=None)
+    store.close()
+
+
+@pytest.fixture
+def pclient(rig, photo_service):
+    return make_client(rig, photo_service)
+
+
+def test_species_list(client):
+    from feeder.vision.species import SPECIES
+
+    data = client.get("/api/species").json()
+    assert data["species"] == [s.to_dict() for s in SPECIES]
+    assert data["species"][0]["id"] == "great_tit"
+
+
+def test_put_labels_happy_path_and_actor(pclient, rig):
+    headers = {"Tailscale-User-Login": "alice@example.com"}
+    body = {"labels": [{"box": BOX, "species": "great_tit"}, {"box": BOX, "species": "robin"}]}
+    r = pclient.put("/api/captures/2/labels", json=body, headers=headers)
+    assert r.status_code == 200
+    data = r.json()
+    assert data["id"] == 2 and data["detections"][0]["label"] == "bird"
+    assert [lb["species"] for lb in data["labels"]] == ["great_tit", "robin"]
+    assert data["labels"][0]["author"] == "alice@example.com"
+    listed = pclient.get("/api/captures").json()["captures"]
+    assert [len(c["labels"]) for c in listed] == [0, 2, 0]
+    entry = [e for e in rig.events.recent() if e.source == "labels"][0]
+    assert entry.actor == "alice@example.com"
+    assert entry.message == "capture 2: great_tit, robin"
+    cleared = pclient.put("/api/captures/2/labels", json={"labels": []}).json()
+    assert cleared["labels"] == []
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"box": BOX, "species": "dodo"},
+        {"box": [0.1, 0.1, 1.2, 0.5], "species": "jay"},
+        {"box": [-0.1, 0.1, 0.5, 0.5], "species": "jay"},
+        {"box": [0.5, 0.1, 0.5, 0.5], "species": "jay"},
+        {"box": [0.1, 0.5, 0.5, 0.4], "species": "jay"},
+        {"box": [0.1, 0.1, 0.5], "species": "jay"},
+    ],
+)
+def test_put_labels_invalid(pclient, item):
+    assert pclient.put("/api/captures/1/labels", json={"labels": [item]}).status_code == 422
+    assert pclient.get("/api/captures").json()["captures"][-1]["labels"] == []
+
+
+def test_put_labels_unknown_capture_and_disabled(pclient, rig):
+    body = {"labels": [{"box": BOX, "species": "jay"}]}
+    assert pclient.put("/api/captures/99/labels", json=body).status_code == 404
+    off = make_client(rig, None)
+    assert off.put("/api/captures/1/labels", json=body).status_code == 503
+    assert off.get("/api/labels").status_code == 503
+    assert off.get("/api/dataset.zip").status_code == 503
+
+
+def test_filter_unlabeled_and_summary(pclient):
+    pclient.put("/api/captures/2/labels", json={"labels": [{"box": BOX, "species": "jay"}]})
+    data = pclient.get("/api/captures?filter=unlabeled").json()
+    assert [c["id"] for c in data["captures"]] == [3, 1]
+    assert data["filter"] == "unlabeled"
+    page = pclient.get("/api/captures?filter=unlabeled&before=3").json()["captures"]
+    assert [c["id"] for c in page] == [1]
+    assert pclient.get("/api/labels").json() == {
+        "labeled_captures": 1,
+        "per_species": {"jay": 1},
+        "unlabeled_birds": 2,
+    }
+
+
+def test_dataset_zip(pclient, photo_service):
+    assert pclient.get("/api/dataset.zip").status_code == 404
+    assert pclient.get("/api/dataset.zip").json() == {"detail": "no labels yet"}
+    headers = {"Tailscale-User-Login": "alice@example.com"}
+    pclient.put(
+        "/api/captures/1/labels",
+        json={"labels": [{"box": [0.0, 0.0, 0.5, 0.5], "species": "jay"}]},
+        headers=headers,
+    )
+    pclient.put("/api/captures/2/labels", json={"labels": [{"box": BOX, "species": "robin"}]})
+    pclient.put("/api/captures/3/labels", json={"labels": [{"box": BOX, "species": "robin"}]})
+    photo_service.store.file_path(photo_service.store.get(3)).unlink()  # missing file: skipped
+    r = pclient.get("/api/dataset.zip")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "application/zip"
+    assert r.headers["content-disposition"].startswith('attachment; filename="feeder-dataset-')
+    assert r.headers["content-disposition"].endswith('.zip"')
+    zf = zipfile.ZipFile(io.BytesIO(r.content))
+    assert sorted(zf.namelist()) == ["jay/1-1.jpg", "labels.csv", "robin/2-1.jpg"]
+    jay = simplejpeg.decode_jpeg(zf.read("jay/1-1.jpg"), colorspace="BGR")
+    assert jay.shape[:2] == (115, 230)  # 0.5 + 15% margin on one side, clipped at the corner
+    robin = simplejpeg.decode_jpeg(zf.read("robin/2-1.jpg"), colorspace="BGR")
+    assert abs(robin.shape[0] - 0.25 * 1.3 * 200) <= 2
+    assert abs(robin.shape[1] - 0.25 * 1.3 * 400) <= 2
+    rows = zf.read("labels.csv").decode().splitlines()
+    assert rows[0] == "file,species,capture_id,time,x0,y0,x1,y1,author"
+    assert len(rows) == 3
+    assert rows[1].startswith("jay/1-1.jpg,jay,1,") and rows[1].endswith(",alice@example.com")
+    assert ",0.2500,0.2500,0.5000,0.5000," in rows[2]

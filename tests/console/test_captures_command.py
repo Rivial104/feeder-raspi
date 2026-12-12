@@ -176,3 +176,56 @@ async def test_birds_none_and_disabled(rig, service):
 async def test_birds_usage_errors(rig, service, line):
     out = await console_for(rig, service).execute(line, "t")
     assert out.lines[0].level is Level.ERROR
+
+
+class _StubTagger:
+    def __init__(self, found=None, error=None):
+        self.found, self.error, self.calls = found or [], error, []
+
+    def analyze(self, capture_id, confidence):
+        self.calls.append((capture_id, confidence))
+        if self.error:
+            raise self.error
+        return self.found
+
+
+async def _run_detect(tmp_path, line, tagger):
+    from feeder.console.commands.captures import CapturesCommand
+    from feeder.console.console import Console
+    from tests.support import ConsoleRig
+
+    rig = ConsoleRig(tmp_path)
+
+    class Service:
+        pass
+
+    service = Service()
+    service.tagger = tagger
+    console = Console(rig.service, commands=[CapturesCommand()], captures=service)
+    return await console.execute(line)
+
+
+async def test_captures_detect_lists_everything(tmp_path):
+    from feeder.vision.detector import Detection
+
+    tagger = _StubTagger(
+        [
+            Detection("book", 73, 0.81, (0.1, 0.2, 0.9, 0.8)),
+            Detection("bird", 14, 0.12, (0.4, 0.3, 0.6, 0.5)),
+        ]
+    )
+    out = await _run_detect(tmp_path, "captures detect 42", tagger)
+    assert tagger.calls == [(42, 0.05)]
+    assert "book" in out.text and "81%" in out.text and "bird" in out.text
+    out.to_dict()
+
+
+async def test_captures_detect_threshold_and_errors(tmp_path):
+    tagger = _StubTagger(error=LookupError("no capture with id 7"))
+    out = await _run_detect(tmp_path, "captures detect 7 0.3", tagger)
+    assert tagger.calls == [(7, 0.3)]
+    assert "no capture" in out.text
+    usage = await _run_detect(tmp_path, "captures detect x", _StubTagger())
+    assert usage.lines[-1].text.startswith("usage: captures")
+    nothing = await _run_detect(tmp_path, "captures detect 3", _StubTagger([]))
+    assert "nothing at all" in nothing.text

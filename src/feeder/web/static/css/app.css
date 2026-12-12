@@ -76,7 +76,9 @@ button { font: inherit; }
     grid-template-areas: "camera" "status" "terminal";
   }
   .layout:has(.terminal.collapsed) { grid-template-rows: auto auto auto; }
-  .clocks { font-size: 12px; }
+  .topbar { gap: 10px; }
+  .conn { white-space: nowrap; }
+  .clocks { font-size: 11px; text-align: right; }
 }
 
 /* shared small elements */

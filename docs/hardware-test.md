@@ -188,6 +188,10 @@ Na Raspi: `cd ~/repos/feeder-raspi && git pull && sudo ./deploy/install.sh`, pot
 | 26 | stare zdjęcia | przy starcie tagowane w tle; w `captures` liczba `pending` spada do 0 |
 | 27 | przycisk **Birds** pod obrazem | zdjęcia z ptakami, zielone ramki z pewnością („bird 87%”) |
 | 28 | dzień pracy | **[odeślij]** `captures`: ile zdjęć z ptakami, ile bez niczego, czas tagowania; czy ramki trafiają w ptaki |
+| 29 | ptak nie został otagowany: w galerii (All) odczytaj numer zdjęcia z adresu `/captures/<id>.jpg`, potem `captures detect <id>` | lista wszystkiego, co model widzi z pewnością ≥ 5% (np. `book 81%`, `bird 12%`) |
+| 30 | przycisk **Stats** pod obrazem | liczby i dwa wykresy; linie godzin karmienia na wykresie doby |
+| 31 | galeria → **Label birds**, wybierz gatunek | „saved ✓”, gatunek na ramce, przejście do następnego zdjęcia; `labels` w terminalu pokazuje licznik |
+| 32 | galeria → **Export** (gdy są etykiety) | pobiera się `feeder-dataset-RRRRMMDD.zip` z wycinkami ptaków w katalogach gatunków |
 
 ## 8. Tailscale
 
