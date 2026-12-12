@@ -1,4 +1,4 @@
-"""Persistent feeder configuration (feed times and revolution count)."""
+"""Persistent feeder configuration (feed times and feeding sequences per portion)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from feeder.core.events import EventBus, Topic
 log = logging.getLogger(__name__)
 
 _HHMM = re.compile(r"^(\d{1,2}):(\d{2})$")
-_MAX_REVOLUTION = 10.0
+_MAX_REVOLUTION = 10  # STM: whole number of feeding sequences, 1-10
 _FEED_SLOTS = 3
 
 
@@ -59,8 +59,8 @@ class FeederConfig:
         rev = self.revolution
         if isinstance(rev, bool) or not isinstance(rev, (int, float)):
             raise ConfigError(f"revolution must be a number, got {rev!r}")
-        if not math.isfinite(rev) or not 0 < rev <= _MAX_REVOLUTION:
-            raise ConfigError(f"revolution must be in (0, {_MAX_REVOLUTION:g}], got {rev!r}")
+        if not math.isfinite(rev) or rev != int(rev) or not 1 <= rev <= _MAX_REVOLUTION:
+            raise ConfigError(f"revolution must be a whole number 1-{_MAX_REVOLUTION}, got {rev!r}")
         if not isinstance(times, tuple):
             object.__setattr__(self, "feed_times", tuple(times))
 

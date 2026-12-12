@@ -12,6 +12,7 @@ LINES = [
     "status",
     "cmd spin",
     "cmd spin -1",
+    "cmd spin 3",
     "cmd stop",
     "cmd sync --force",
     "config",

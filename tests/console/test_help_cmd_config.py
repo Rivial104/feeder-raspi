@@ -78,19 +78,28 @@ async def test_cmd_spin_nack_queue_full(rig):
 
 
 @pytest.mark.parametrize(
-    ("arg", "direction"), [("-1", SpinDirection.REVERSE), ("1", SpinDirection.FORWARD)]
+    ("arg", "command"),
+    [
+        ("3", Spin(SpinDirection.FORWARD, 3)),
+        ("+10", Spin(SpinDirection.FORWARD, 10)),
+        ("-1", Spin(SpinDirection.REVERSE, 1)),
+        ("-10", Spin(SpinDirection.REVERSE, 10)),
+    ],
 )
-async def test_cmd_spin_direction(rig, arg, direction):
+async def test_cmd_spin_count(rig, arg, command):
     out = await rig.run(f"cmd spin {arg}")
     assert levels(out) == [Level.OK]
-    assert rig.link.sent == [Spin(direction)]
+    assert rig.link.sent == [command]
 
 
-@pytest.mark.parametrize("line", ["cmd spin 0", "cmd spin -2", "cmd spin x", "cmd spin -1 -1"])
-async def test_cmd_spin_bad_direction(rig, line):
+@pytest.mark.parametrize(
+    "line",
+    ["cmd spin 0", "cmd spin 11", "cmd spin -11", "cmd spin 1.5", "cmd spin x", "cmd spin 1 2"],
+)
+async def test_cmd_spin_bad_count(rig, line):
     out = await rig.run(line)
     assert out.lines[0].level is Level.ERROR
-    assert "1 or -1 (backwards)" in out.text
+    assert "negative for backwards" in out.text
     assert rig.link.sent == []
 
 
@@ -130,7 +139,7 @@ async def test_cmd_usage(rig, line):
 async def test_config_shows_times_and_sync_state(rig):
     out = await rig.run("config")
     assert "08:00 13:00 18:00" in out.text
-    assert "1.5" in out.text
+    assert "sequences   4" in out.text
     assert "[" in out.text and "]" in out.text
     assert len(out.lines) >= 3
 
@@ -188,23 +197,26 @@ async def test_config_times_invalid(rig):
 
 
 async def test_config_rev(rig):
-    out = await rig.run("config rev 2.5")
+    out = await rig.run("config rev 2")
     assert out.lines[0].level is Level.OK
-    assert rig.store.current.revolution == 2.5
+    assert out.lines[0].text == "sequences per portion set to 2"
+    assert rig.store.current.revolution == 2
     assert (await rig.run("config revolution 3")).lines[0].level is Level.OK
     assert rig.store.current.revolution == 3
 
 
 async def test_config_rev_not_a_number(rig):
     out = await rig.run("config rev abc")
-    assert "not a number" in out.text
+    assert "not a whole number" in out.text
     assert out.lines[-1].text.startswith("usage: config")
 
 
-async def test_config_rev_out_of_range(rig):
-    out = await rig.run("config rev 0")
-    assert levels(out) == [Level.ERROR]
-    assert rig.store.current.revolution == 1.5
+@pytest.mark.parametrize("value", ["0", "11", "2.5"])
+async def test_config_rev_out_of_range(rig, value):
+    out = await rig.run(f"config rev {value}")
+    assert out.lines[0].level is Level.ERROR
+    assert rig.store.current.revolution == 4.0
+    assert rig.link.sent == []
 
 
 async def test_config_bogus_subcommand(rig):

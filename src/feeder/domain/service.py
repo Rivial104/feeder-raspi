@@ -66,10 +66,17 @@ class FeederService:
     # ---- actions ---------------------------------------------------------------------------
 
     async def spin(
-        self, actor: str | None = None, *, direction: SpinDirection = SpinDirection.FORWARD
+        self,
+        actor: str | None = None,
+        *,
+        direction: SpinDirection = SpinDirection.FORWARD,
+        sequences: int = 0,
     ) -> CommandResult:
-        """One extra portion. REVERSE turns the motor backwards (e.g. to clear a jam)."""
-        result = await self._link.send(Spin(direction))
+        """One extra portion; REVERSE turns backwards (e.g. to clear a jam).
+
+        ``sequences`` 1-10 overrides the saved revolution for this portion only.
+        """
+        result = await self._link.send(Spin(direction, sequences))
         if result.outcome is Outcome.TIMEOUT:
             # The reply may be lost while the portion is dispensed: never resend automatically.
             self._events.warn(
@@ -116,7 +123,7 @@ class FeederService:
 
     def set_revolution(self, revolutions: float, actor: str | None = None) -> ConfigChange:
         config = self._store.update(self._store.current.replace(revolution=revolutions))
-        self._events.info("config", f"revolutions per portion set to {config.revolution:g}", actor)
+        self._events.info("config", f"sequences per portion set to {config.revolution:g}", actor)
         return ConfigChange(config)
 
     # ---- configuration sent to the STM immediately (with the STM's answer) ---------------
@@ -138,7 +145,7 @@ class FeederService:
         result = await self._link.send(SetRevolution(candidate.revolution))
         if result.outcome is Outcome.NACK:
             self._events.error(
-                "config", f"STM rejected the revolutions: {result.describe()}", actor
+                "config", f"STM rejected the sequences per portion: {result.describe()}", actor
             )
             return AppliedChange(None, result)
         return AppliedChange(self.set_revolution(candidate.revolution, actor), result)

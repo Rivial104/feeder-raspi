@@ -260,15 +260,15 @@ async def test_set_feed_times_invalid_leaves_config_unchanged(env, times):
 
 
 async def test_set_revolution_persists(env):
-    change = env.service.set_revolution(2.5, "fay")
-    assert change.config.revolution == 2.5
+    change = env.service.set_revolution(3, "fay")
+    assert change.config.revolution == 3
     assert change.warnings == []
-    assert ConfigStore(env.path).load().revolution == 2.5
+    assert ConfigStore(env.path).load().revolution == 3
     (event,) = env.config_events
-    assert event.payload.revolution == 2.5
+    assert event.payload.revolution == 3
     (entry,) = env.entries()
     assert entry.actor == "fay"
-    assert entry.message == "revolutions per portion set to 2.5"
+    assert entry.message == "sequences per portion set to 3"
 
 
 async def test_set_revolution_keeps_feed_times(env):

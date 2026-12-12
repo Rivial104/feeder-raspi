@@ -14,10 +14,17 @@ import datetime as dt
 import logging
 import math
 import struct
+from collections import deque
 from collections.abc import Callable
 
 from feeder.protocol.frame import Frame, MsgType
-from feeder.protocol.messages import LogicState, NackCode, SpinDirection, StatusMessage
+from feeder.protocol.messages import (
+    MAX_SEQUENCES,
+    LogicState,
+    NackCode,
+    SpinDirection,
+    StatusMessage,
+)
 from feeder.protocol.parser import FrameParser
 
 log = logging.getLogger(__name__)
@@ -25,6 +32,7 @@ log = logging.getLogger(__name__)
 TICK = 0.02  # seconds of real time between internal updates
 _DAY = 24 * 3600
 _ZERO = dt.time(0, 0, 0)
+BACK_OFF = 0.25  # turns back before each forward turn of a feeding sequence
 _COMMANDS = {
     MsgType.TIME_SYNC,
     MsgType.CMD_SPIN,
@@ -49,7 +57,7 @@ class StmSimulator:
         reply_delay: float = 0.005,
         no_hb_timeout: float = 5.0,
         dedup_forget_after: float = 5.0,
-        seconds_per_revolution: float = 3.0,
+        seconds_per_revolution: float = 6.0,
         queue_capacity: int = 3,
         time_scale: float = 1.0,
         sensors_mm: tuple[int, int, int, int] = (120, 120, 120, 120),
@@ -66,7 +74,7 @@ class StmSimulator:
         self.silent = False
         self.executed: list[MsgType] = []
         self.portions_started = 0
-        self.spin_directions: list[SpinDirection] = []  # of every accepted CMD_SPIN
+        self.spins: list[tuple[SpinDirection, int]] = []  # every accepted CMD_SPIN (dir, n)
 
         self._to_host: Callable[[bytes], None] | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -142,7 +150,7 @@ class StmSimulator:
     @property
     def queue_length(self) -> int:
         """Unfinished portions, including the running one."""
-        return self._unfinished
+        return len(self._queue)
 
     @property
     def motor_running(self) -> bool:
@@ -178,7 +186,8 @@ class StmSimulator:
         self._feed_times_set = False
         self._feed_times = (_ZERO, _ZERO, _ZERO)
         self._revolution = 1.0
-        self._unfinished = 0
+        # Unfinished portions (direction, sequences; 0 = revolution), the running one first.
+        self._queue: deque[tuple[SpinDirection, int]] = deque()
         self._motor_remaining = 0.0  # STM seconds
         self._status_seq = 0
         self._next_status_at = now + self.status_interval
@@ -223,19 +232,24 @@ class StmSimulator:
         self._motor_remaining -= stm_dt
         if self._motor_remaining <= 0:
             self._motor_remaining = 0.0
-            self._unfinished -= 1
+            self._queue.popleft()
             self._start_next()
 
     def _start_next(self) -> None:
-        if self._motor_remaining <= 0 and self._unfinished > 0:
-            duration = self._revolution * self.seconds_per_revolution
-            self._motor_remaining = max(duration, 1e-9)
+        if self._motor_remaining <= 0 and self._queue:
+            direction, sequences = self._queue[0]
+            turns = sequences or round(self._revolution)  # revolution read when a portion starts
+            if direction is SpinDirection.FORWARD:
+                turns *= 1 + BACK_OFF
+            self._motor_remaining = max(turns * self.seconds_per_revolution, 1e-9)
             self.portions_started += 1
 
-    def _enqueue(self) -> bool:
-        if self._unfinished >= self.queue_capacity:
+    def _enqueue(
+        self, direction: SpinDirection = SpinDirection.FORWARD, sequences: int = 0
+    ) -> bool:
+        if len(self._queue) >= self.queue_capacity:
             return False
-        self._unfinished += 1
+        self._queue.append((direction, sequences))
         self._start_next()
         return True
 
@@ -287,7 +301,7 @@ class StmSimulator:
             MsgType.CMD_SET_FEED_TIMES: 9,
             MsgType.CMD_STOP: 0,
         }[mtype]
-        if len(payload) != expected and not (mtype == MsgType.CMD_SPIN and len(payload) == 1):
+        if len(payload) != expected and not (mtype == MsgType.CMD_SPIN and len(payload) <= 2):
             return self._nack(seq, NackCode.BAD_MESSAGE)
 
         if mtype == MsgType.TIME_SYNC:
@@ -297,16 +311,19 @@ class StmSimulator:
                 return self._nack(seq, NackCode.BAD_VALUE)
             self._set_clock(*payload)
         elif mtype == MsgType.CMD_SPIN:
+            sequences = payload[1] if len(payload) == 2 else 0
             try:
                 direction = SpinDirection(payload[0]) if payload else SpinDirection.FORWARD
             except ValueError:
                 return self._nack(seq, NackCode.BAD_VALUE)
-            if not self._enqueue():
+            if sequences > MAX_SEQUENCES:
+                return self._nack(seq, NackCode.BAD_VALUE)
+            if not self._enqueue(direction, sequences):
                 return self._nack(seq, NackCode.BUSY)
-            self.spin_directions.append(direction)
+            self.spins.append((direction, sequences))
         elif mtype == MsgType.CMD_SET_REVOLUTION:
             (value,) = struct.unpack("<f", payload)
-            if not math.isfinite(value) or not 0 < value <= 10:
+            if not math.isfinite(value) or value != int(value) or not 1 <= value <= MAX_SEQUENCES:
                 return self._nack(seq, NackCode.BAD_VALUE)
             self._revolution = value
         elif mtype == MsgType.CMD_SET_FEED_TIMES:
@@ -319,7 +336,7 @@ class StmSimulator:
             self._last_minute = self._minute_index()
         else:  # CMD_STOP
             self._motor_remaining = 0.0
-            self._unfinished = 0
+            self._queue.clear()
         self.executed.append(mtype)
         log.debug("simulated STM executed %s", mtype.name)
         return ack

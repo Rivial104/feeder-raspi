@@ -11,9 +11,7 @@ from feeder.console.base import (
     UsageError,
     format_result,
 )
-from feeder.protocol.messages import SpinDirection
-
-_DIRECTIONS = {"1": SpinDirection.FORWARD, "-1": SpinDirection.REVERSE}
+from feeder.protocol.messages import MAX_SEQUENCES, SpinDirection
 
 
 class CmdCommand(ConsoleCommand):
@@ -21,11 +19,11 @@ class CmdCommand(ConsoleCommand):
 
     name = "cmd"
     summary = "one-shot STM actions: spin, stop, sync"
-    usage = "cmd spin [-1] | cmd stop | cmd sync [--force]"
+    usage = "cmd spin [N] | cmd stop | cmd sync [--force]"
     help = (
-        "cmd spin           dispense one portion now\n"
-        "cmd spin -1        turn one portion backwards (e.g. to clear a jam)\n"
-        "                   (`cmd spin 1` is the same as `cmd spin`)\n"
+        "cmd spin           dispense one portion now (`config rev` sequences)\n"
+        "cmd spin N         dispense N sequences (1-10), this portion only\n"
+        "cmd spin -N        turn N full turns backwards (1-10), e.g. to clear a jam\n"
         "cmd stop           stop the motor\n"
         "cmd sync [--force] set the STM clock from the Raspberry Pi clock\n"
         "                   --force bypasses the guard window and the NTP check\n"
@@ -43,10 +41,9 @@ class CmdCommand(ConsoleCommand):
                 raise UsageError("sync takes only the optional --force")
             result = await ctx.service.sync_time(ctx.actor, force=bool(rest))
         elif sub == "spin":
-            if len(rest) > 1 or (rest and rest[0] not in _DIRECTIONS):
-                raise UsageError("spin takes only the optional direction: 1 or -1 (backwards)")
-            direction = _DIRECTIONS[rest[0]] if rest else SpinDirection.FORWARD
-            result = await ctx.service.spin(ctx.actor, direction=direction)
+            count = _spin_count(rest)
+            direction = SpinDirection.REVERSE if count < 0 else SpinDirection.FORWARD
+            result = await ctx.service.spin(ctx.actor, direction=direction, sequences=abs(count))
         elif sub == "stop":
             if rest:
                 raise UsageError("stop takes no arguments")
@@ -54,3 +51,19 @@ class CmdCommand(ConsoleCommand):
         else:
             raise UsageError(f"unknown subcommand: {args[0]}")
         return format_result(result)
+
+
+def _spin_count(rest: list[str]) -> int:
+    """Signed sequence count: 0 = the saved revolution, negative = backwards."""
+    if not rest:
+        return 0
+    error = f"spin takes one optional whole number: 1-{MAX_SEQUENCES}, or negative for backwards"
+    if len(rest) > 1:
+        raise UsageError(error)
+    try:
+        count = int(rest[0])
+    except ValueError:
+        raise UsageError(error) from None
+    if not 1 <= abs(count) <= MAX_SEQUENCES:
+        raise UsageError(error)
+    return count

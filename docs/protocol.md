@@ -24,8 +24,8 @@ Raspi wysyła komendy, STM je wykonuje i co sekundę odsyła swój stan.
 | 2 | `ACK` | STM → Raspi | — |
 | 3 | `NACK` | STM → Raspi | `u8` kod błędu |
 | 4 | `TIME_SYNC` | Raspi → STM | `HH MM SS` (3 × `u8`) |
-| 10 | `CMD_SPIN` | Raspi → STM | — albo `u8` kierunek: 0 = do przodu, 1 = wstecz (brak payloadu = do przodu) |
-| 11 | `CMD_SET_REVOLUTION` | Raspi → STM | `f32` obroty na porcję |
+| 10 | `CMD_SPIN` | Raspi → STM | 0–2 B: `u8` kierunek (0 = do przodu, 1 = wstecz), `u8` n = liczba sekwencji 0–10 (0 = `revolution`). Brakujące pola: do przodu, `revolution` sekwencji |
+| 11 | `CMD_SET_REVOLUTION` | Raspi → STM | `f32` liczba sekwencji na porcję, liczba całkowita 1–10 |
 | 12 | `CMD_SET_FEED_TIMES` | Raspi → STM | 3 × `HH MM SS` (rano, południe, popołudnie) |
 | 13 | `CMD_STOP` | Raspi → STM | — |
 
@@ -41,7 +41,9 @@ Raspi wysyła komendy, STM je wykonuje i co sekundę odsyła swój stan.
 
 **Kody NACK:** 1 = zła wiadomość (typ, którego STM nie przyjmuje, lub zła długość), 2 = zła wartość, 3 = zajęty (kolejka karmień pełna).
 
-`CMD_SPIN` to dodatkowa porcja, niezależna od harmonogramu. Jeśli silnik już pracuje, porcja czeka w kolejce i rusza zaraz po bieżącej. Kierunek inny niż 0 lub 1 daje NACK 2. `CMD_STOP` zatrzymuje silnik i czyści kolejkę.
+Porcja do przodu to `revolution` sekwencji (albo n z `CMD_SPIN`), a każda sekwencja to ¼ obrotu wstecz i 1 pełny obrót do przodu. Porcja wstecz to tyle samo pełnych obrotów wstecz.
+
+`CMD_SPIN` to dodatkowa porcja, niezależna od harmonogramu. Jeśli silnik już pracuje, porcja czeka w kolejce i rusza zaraz po bieżącej. Kierunek inny niż 0 lub 1 albo n > 10 daje NACK 2. `CMD_STOP` zatrzymuje silnik i czyści kolejkę.
 
 ## Zasady ogólne
 
@@ -65,8 +67,10 @@ Jeśli `LEN > 32`, CRC się nie zgadza albo przerwa między bajtami przekroczy 5
 |---|---|
 | `HEARTBEAT`, SEQ 1 | `AA 00 01 00 AD FF` |
 | `TIME_SYNC` 12:34:56, SEQ 2 | `AA 04 02 03 0C 22 38 50 75` |
-| `CMD_SET_REVOLUTION` 1.5, SEQ 3 | `AA 0B 03 04 00 00 C0 3F EF 2C` |
+| `CMD_SET_REVOLUTION` 2.0, SEQ 3 | `AA 0B 03 04 00 00 00 40 C3 B5` |
 | `ACK`, SEQ 3 | `AA 02 03 00 AF F7` |
 | `CMD_SPIN`, SEQ 4 | `AA 0A 04 00 99 C7` |
 | `CMD_SPIN` do przodu, SEQ 4 | `AA 0A 04 01 00 9A 03` |
 | `CMD_SPIN` wstecz, SEQ 5 | `AA 0A 05 01 01 8B 24` |
+| `CMD_SPIN` do przodu, n = 3, SEQ 6 | `AA 0A 06 02 00 03 38 2E` |
+| `CMD_SPIN` wstecz, n = 2, SEQ 7 | `AA 0A 07 02 01 02 9C 7B` |

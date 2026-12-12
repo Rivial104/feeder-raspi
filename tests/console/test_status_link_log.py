@@ -34,7 +34,7 @@ async def test_status_after_status(rig, con):
     out = await con.execute("st", "t")
     assert "WAITING" in out.text
     assert "08:00 13:00 18:00" in out.text
-    assert "1.50 rev" in out.text
+    assert "4 seq" in out.text
     assert "142 87 120 133 mm" in out.text
     assert "stm clock  14:23:05" in out.text
     assert "connected (last status 0.4 s ago)" in out.text

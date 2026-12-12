@@ -20,7 +20,7 @@ from feeder.protocol.messages import (
 from feeder.sim.stm_simulator import StmSimulator
 
 T = dt.time
-CONFIG = FeederConfig((T(8, 0), T(13, 0), T(18, 0)), 1.5)
+CONFIG = FeederConfig((T(8, 0), T(13, 0), T(18, 0)), 4.0)
 ZERO = (T(0, 0), T(0, 0), T(0, 0))
 
 
@@ -55,7 +55,7 @@ class Rig:
     def stm_now(self, offset=0.0):
         return (self.clock.now() + dt.timedelta(seconds=offset)).time().replace(microsecond=0)
 
-    def status(self, *, feed_times=CONFIG.feed_times, revolution=1.5, time=None):
+    def status(self, *, feed_times=CONFIG.feed_times, revolution=4.0, time=None):
         self.seq += 1
         return StatusMessage(
             self.seq,
@@ -97,7 +97,7 @@ async def test_after_stm_reset_everything_is_sent_in_order(rig):
     await rig.feed(rig.status(feed_times=ZERO, revolution=1.0, time=T(0, 0, 5)))
     assert rig.sender.types() == [SetFeedTimes, SetRevolution, TimeSync]
     assert rig.sender.sent[0].times == CONFIG.feed_times
-    assert rig.sender.sent[1].revolutions == 1.5
+    assert rig.sender.sent[1].revolutions == 4.0
     assert rig.sender.sent[2].time == T(12, 0, 0)
     assert rig.rec.report()["feed_times"] == "pending"
 
@@ -133,7 +133,7 @@ async def test_grace_period_after_ack(rig):
 
 async def test_revolution_tolerance(rig):
     await rig.sync_once()
-    await rig.feed(rig.status(revolution=1.5004))
+    await rig.feed(rig.status(revolution=4.0004))
     assert rig.sender.sent == []
 
 
@@ -301,13 +301,13 @@ async def test_restores_configuration_after_simulated_stm_reset(tmp_path):
     try:
         await wait_in_sync()
         assert sim.feed_times == CONFIG.feed_times
-        assert sim.revolution == pytest.approx(1.5)
+        assert sim.revolution == pytest.approx(4.0)
         assert sim.time_synced
         sim.reset()
         await asyncio.sleep(0.1)
         await wait_in_sync()
         assert sim.feed_times == CONFIG.feed_times
-        assert sim.revolution == pytest.approx(1.5)
+        assert sim.revolution == pytest.approx(4.0)
         assert sim.time_synced
     finally:
         await rec.stop()
@@ -329,11 +329,11 @@ async def test_report_is_updated_as_soon_as_config_changes(rig):
 async def test_new_value_is_sent_during_grace_of_the_previous_one(rig):
     await rig.sync_once()
     await rig.feed(rig.status(revolution=1.0))
-    assert rig.sender.types() == [SetRevolution]  # 1.5 sent and ACKed, grace running
+    assert rig.sender.types() == [SetRevolution]  # 4 sent and ACKed, grace running
     rig.store.update(rig.store.current.replace(revolution=2.0))
     await asyncio.sleep(0)
     await rig.rec._task
-    assert [c.revolutions for c in rig.sender.sent] == [1.5, 2.0]
+    assert [c.revolutions for c in rig.sender.sent] == [4.0, 2.0]
 
 
 async def test_apply_feed_times_is_sent_once_with_reconciler_running(tmp_path):

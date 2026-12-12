@@ -60,8 +60,8 @@ nie zna godziny ani harmonogramu i nie karmi, dopóki Raspi nie wyśle ich ponow
 |---|---|---|---|---|---|
 | `HEARTBEAT` | 0 | brak | — | — | (brak odpowiedzi) |
 | `TIME_SYNC` | 4 | godz., min., sek. | `<3B` | 0–23, 0–59, 0–59 | zegar STM ustawiony |
-| `CMD_SPIN` | 10 | brak albo kierunek | — albo `<B` | 0 = do przodu, 1 = wstecz | porcja dodana do kolejki |
-| `CMD_SET_REVOLUTION` | 11 | obroty na porcję | `<f` | 0 < x ≤ 10 | nowa wartość działa od następnej porcji |
+| `CMD_SPIN` | 10 | brak, kierunek albo kierunek + n | —, `<B` albo `<2B` | kierunek 0/1, n 0–10 | porcja dodana do kolejki |
+| `CMD_SET_REVOLUTION` | 11 | liczba sekwencji na porcję | `<f` | liczba całkowita 1–10 | nowa wartość działa od następnej porcji |
 | `CMD_SET_FEED_TIMES` | 12 | 3 × (godz., min., sek.) | `<9B` | każda godzina poprawna | harmonogram podmieniony w całości |
 | `CMD_STOP` | 13 | brak | — | — | silnik zatrzymany, kolejka wyczyszczona |
 
@@ -71,10 +71,17 @@ Szczegóły:
 - **`CMD_SPIN`:** to **dodatkowa** porcja, niezależna od harmonogramu.
   - Jeśli silnik już pracuje, porcja trafia do kolejki i rusza zaraz po bieżącej.
   - W kolejce mieszczą się 3 porcje; kolejny `CMD_SPIN` dostanie NACK 3.
-  - Jedna porcja to `obroty × 2048` kroków. Przy obecnej prędkości (20 obr./min) jeden obrót trwa około 3 s.
-  - Kierunek: bez payloadu albo `0` oznacza podawanie karmy, `1` obrót wstecz (np. do odblokowania podajnika).
-    Porcja wstecz ma tę samą wielkość co zwykła i też trafia do kolejki. Inna wartość daje NACK 2.
+  - Porcja do przodu to `revolution` **sekwencji**. Jedna sekwencja to ¼ obrotu wstecz (żeby karma się nie zakleszczała)
+    i potem 1 pełny obrót do przodu. Wielkość ruchu nie zależy od `revolution`, od niego zależy tylko liczba sekwencji.
+    Przykład: `revolution = 2` daje ¼ wstecz, 1 do przodu, ¼ wstecz, 1 do przodu.
+  - Przy obecnej prędkości (10 obr./min) jedna sekwencja trwa około 7,5 s.
+  - Kierunek: bez payloadu albo `0` oznacza podawanie karmy, `1` ruch wstecz (np. do odblokowania podajnika).
+    Porcja wstecz to pełne obroty wstecz, bez cofania o ¼. Inna wartość kierunku daje NACK 2.
     Harmonogram zawsze kręci do przodu.
+  - Liczba sekwencji: opcjonalny drugi bajt `n` (1–10) nadpisuje `revolution` tylko dla tej jednej porcji.
+    Brak drugiego bajtu albo `n = 0` oznacza `revolution`. `n > 10` daje NACK 2.
+    Żeby podać `n`, trzeba też wysłać kierunek.
+  - Przez całą porcję `STATUS` pokazuje stan 1 (karmi).
 - **`CMD_SET_FEED_TIMES`:** kolejność slotów to rano, południe, popołudnie.
   - Jeśli którakolwiek godzina jest błędna, odpowiedzią jest NACK 2 i **nic się nie zmienia**.
   - Slotu nie da się wyłączyć. Obejście: ustaw dwa sloty na tę samą minutę, wtedy karmienie odbędzie się raz.
@@ -103,7 +110,7 @@ Szczegóły:
 | `logic_state` | `B` | 0 = czeka na karmienie, 1 = karmi, 2 = pusty zasobnik, 3 = brak heartbeatu |
 | `time` | `3B` | zegar STM; `00:00:00`, dopóki nie przyszedł `TIME_SYNC` |
 | `feed_times` | `9B` | 3 × (godz., min., sek.); same zera, dopóki nie przyszedł `CMD_SET_FEED_TIMES` |
-| `revolution` | `f` | obroty na porcję; domyślnie 1.0 |
+| `revolution` | `f` | liczba sekwencji na porcję; domyślnie 1.0 |
 | `sensors` | `4H` | **na razie surowy odczyt ADC 0–4095, nie milimetry.** Czujniki nie są jeszcze skalibrowane |
 
 - Jeśli działa kilka warunków naraz, `logic_state` pokazuje najważniejszy: karmienie, potem brak heartbeatu, potem pusty zasobnik.
@@ -211,10 +218,11 @@ Budowanie payloadów:
 
 ```python
 encode(TIME_SYNC, seq, struct.pack("<3B", now.hour, now.minute, now.second))
-encode(CMD_SET_REVOLUTION, seq, struct.pack("<f", 1.5))
+encode(CMD_SET_REVOLUTION, seq, struct.pack("<f", 2.0))
 encode(CMD_SET_FEED_TIMES, seq, struct.pack("<9B", 8, 0, 0, 13, 0, 0, 18, 0, 0))
 encode(CMD_SPIN, seq)
 encode(CMD_SPIN, seq, struct.pack("<B", 1))  # reverse
+encode(CMD_SPIN, seq, struct.pack("<2B", 0, 3))  # forward, 3 sequences
 encode(CMD_STOP, seq)
 encode(HEARTBEAT, 0)
 ```
@@ -233,10 +241,11 @@ Odczyt odpowiedzi:
 |---|---|
 | `HEARTBEAT`, SEQ 1 | `AA 00 01 00 AD FF` |
 | `TIME_SYNC` 12:34:56, SEQ 2 | `AA 04 02 03 0C 22 38 50 75` |
-| `CMD_SET_REVOLUTION` 1.5, SEQ 3 | `AA 0B 03 04 00 00 C0 3F EF 2C` |
+| `CMD_SET_REVOLUTION` 2.0, SEQ 3 | `AA 0B 03 04 00 00 00 40 C3 B5` |
 | `ACK` dla SEQ 3 | `AA 02 03 00 AF F7` |
 | `CMD_SPIN`, SEQ 4 | `AA 0A 04 00 99 C7` |
 | `CMD_SPIN` wstecz, SEQ 5 | `AA 0A 05 01 01 8B 24` |
+| `CMD_SPIN` do przodu, n = 3, SEQ 6 | `AA 0A 06 02 00 03 38 2E` |
 | `CMD_SET_FEED_TIMES` 08:00, 13:00, 18:00, SEQ 5 | `AA 0C 05 09 08 00 00 0D 00 00 12 00 00 3A 74` |
 | `CMD_STOP`, SEQ 6 | `AA 0D 06 00 6B 24` |
 | `NACK` 2 dla SEQ 7 | `AA 03 07 01 02 FF 89` |

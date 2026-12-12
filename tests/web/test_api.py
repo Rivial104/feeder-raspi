@@ -45,7 +45,7 @@ def test_get_config(env):
     _, client = env
     assert client.get("/api/config").json() == {
         "feed_times": ["08:00", "13:00", "18:00"],
-        "revolution": 1.5,
+        "revolution": 4.0,
     }
 
 
@@ -54,7 +54,7 @@ def test_put_times(env):
     r = client.put("/api/config", json={"feed_times": ["07:00", "12:30", "19:15"]})
     assert r.status_code == 200
     assert r.json() == {
-        "config": {"feed_times": ["07:00", "12:30", "19:15"], "revolution": 1.5},
+        "config": {"feed_times": ["07:00", "12:30", "19:15"], "revolution": 4.0},
         "warnings": [],
     }
     assert rig.store.current.to_dict()["feed_times"] == ["07:00", "12:30", "19:15"]

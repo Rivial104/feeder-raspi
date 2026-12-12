@@ -25,12 +25,13 @@ class ConfigCommand(ConsoleCommand):
     """Show or change the desired configuration."""
 
     name = "config"
-    summary = "show or change feed times and revolutions"
-    usage = "config | config times HH:MM HH:MM HH:MM | config rev <revolutions> | config push"
+    summary = "show or change feed times and sequences per portion"
+    usage = "config | config times HH:MM HH:MM HH:MM | config rev <1-10> | config push"
     help = (
         "config                          show the saved configuration and its sync state\n"
         "config times HH:MM HH:MM HH:MM  set the three daily feed times\n"
-        "config rev <number>             set revolutions per portion\n"
+        "config rev <1-10>               set feeding sequences per portion\n"
+        "                                (1 sequence = 1/4 turn back + 1 turn forward)\n"
         "config push                     send the saved configuration to the STM again\n"
         "`times` and `rev` send the value to the STM at once and show its answer; the value\n"
         "is saved unless the STM rejects it. Without an answer it is saved anyway and the\n"
@@ -60,7 +61,7 @@ class ConfigCommand(ConsoleCommand):
         out = ConsoleOutput()
         rows = (
             ("feed times", " ".join(f"{t:%H:%M}" for t in config.feed_times), "feed_times"),
-            ("revolutions", f"{config.revolution:g}", "revolution"),
+            ("sequences", f"{config.revolution:g}", "revolution"),
         )
         for label, value, key in rows:
             out.add(level(key), f"{label:<12}{value}   {_badge(str(sync.get(key, '?')))}")
@@ -81,11 +82,11 @@ class ConfigCommand(ConsoleCommand):
         if len(rest) != 1:
             raise UsageError("exactly 1 value is required")
         try:
-            value = float(rest[0])
+            value = int(rest[0])
         except ValueError:
-            raise UsageError(f"not a number: {rest[0]}") from None
+            raise UsageError(f"not a whole number: {rest[0]}") from None
         applied = await ctx.service.apply_revolution(value, ctx.actor)
-        return _applied_output(applied, f"revolutions per portion set to {value:g}", "revolutions")
+        return _applied_output(applied, f"sequences per portion set to {value}", "sequences")
 
     async def _push(self, rest: list[str], ctx: CommandContext) -> ConsoleOutput:
         if rest:

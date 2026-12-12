@@ -14,6 +14,7 @@ from feeder.protocol.frame import Frame, MsgType
 
 STATUS_FORMAT = "<B3B9Bf4H"
 STATUS_SIZE = 25
+MAX_SEQUENCES = 10  # per portion: CMD_SET_REVOLUTION and the optional count in CMD_SPIN
 
 FeedTimes = tuple[datetime.time, datetime.time, datetime.time]
 
@@ -100,19 +101,34 @@ class TimeSync(Command):
 
 @dataclass(frozen=True)
 class Spin(Command):
+    """One extra portion.
+
+    ``sequences`` = 0 uses the STM's ``revolution``; 1-10 overrides it for this portion only.
+    Forward: each sequence is 1/4 turn back + 1 full turn forward. Reverse: full turns back.
+    """
+
     direction: SpinDirection = SpinDirection.FORWARD
+    sequences: int = 0
 
     msg_type: ClassVar[MsgType] = MsgType.CMD_SPIN
     idempotent: ClassVar[bool] = False
 
+    def validate(self) -> None:
+        n = self.sequences
+        if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n <= MAX_SEQUENCES:
+            raise CommandValidationError(f"sequences must be 0-{MAX_SEQUENCES}, got {n!r}")
+
     def payload(self) -> bytes:
-        # Forward keeps the original empty payload: the STM treats it as forward.
-        if self.direction is SpinDirection.FORWARD:
-            return b""
-        return bytes([int(self.direction)])
+        # Missing fields mean forward / revolution, so send only what differs.
+        if self.sequences:
+            return bytes([int(self.direction), self.sequences])
+        if self.direction is SpinDirection.REVERSE:
+            return bytes([int(self.direction)])
+        return b""
 
     def describe(self) -> str:
-        return "SPIN" if self.direction is SpinDirection.FORWARD else "SPIN reverse"
+        text = "SPIN reverse" if self.direction is SpinDirection.REVERSE else "SPIN"
+        return f"{text} n={self.sequences}" if self.sequences else text
 
 
 @dataclass(frozen=True)
@@ -123,14 +139,16 @@ class SetRevolution(Command):
 
     def validate(self) -> None:
         x = self.revolutions
-        if not math.isfinite(x) or not 0 < x <= 10:
-            raise CommandValidationError(f"revolutions must be in (0, 10], got {x}")
+        if not math.isfinite(x) or x != int(x) or not 1 <= x <= MAX_SEQUENCES:
+            raise CommandValidationError(
+                f"revolution must be a whole number 1-{MAX_SEQUENCES}, got {x}"
+            )
 
     def payload(self) -> bytes:
         return struct.pack("<f", self.revolutions)
 
     def describe(self) -> str:
-        return f"SET_REVOLUTION {self.revolutions:.2f}"
+        return f"SET_REVOLUTION {self.revolutions:g}"
 
 
 @dataclass(frozen=True)

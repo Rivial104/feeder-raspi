@@ -42,12 +42,19 @@ def test_invalid(times, rev):
 
 def test_valid_edges():
     assert FeederConfig(T, 10).revolution == 10
-    assert FeederConfig((time(8, 0),) * 3, 0.1).revolution == 0.1
+    assert FeederConfig((time(8, 0),) * 3, 1).revolution == 1
+    assert FeederConfig(T, 2.0).revolution == 2  # whole number sent as float by the API
+
+
+@pytest.mark.parametrize("value", [0, 0.5, 1.5, 11, -1, float("nan")])
+def test_revolution_must_be_whole_1_to_10(value):
+    with pytest.raises(ConfigError, match="whole number 1-10"):
+        FeederConfig(T, value)
 
 
 def test_dict_round_trip():
-    cfg = FeederConfig(T, 1.5)
-    assert cfg.to_dict() == {"feed_times": ["08:00", "13:00", "18:00"], "revolution": 1.5}
+    cfg = FeederConfig(T, 3)
+    assert cfg.to_dict() == {"feed_times": ["08:00", "13:00", "18:00"], "revolution": 3}
     assert FeederConfig.from_dict(cfg.to_dict()) == cfg
 
 
@@ -101,12 +108,12 @@ def test_load_missing_does_not_write(tmp_path):
 def test_load_valid(tmp_path):
     path = tmp_path / "cfg.json"
     path.write_text(
-        json.dumps({"version": 1, "feed_times": ["07:30", "12:00", "17:45"], "revolution": 2.5})
+        json.dumps({"version": 1, "feed_times": ["07:30", "12:00", "17:45"], "revolution": 3})
     )
     store = ConfigStore(path)
     cfg = store.load()
     assert cfg.feed_times == (time(7, 30), time(12, 0), time(17, 45))
-    assert cfg.revolution == 2.5
+    assert cfg.revolution == 3
     assert store.current == cfg
 
 

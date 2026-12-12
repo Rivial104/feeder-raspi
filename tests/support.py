@@ -14,7 +14,7 @@ from feeder.link.stm_link import CommandResult, LinkState, Outcome
 from feeder.protocol.messages import LogicState, StatusMessage
 
 T = dt.time
-CONFIG = FeederConfig((T(8, 0), T(13, 0), T(18, 0)), 1.5)
+CONFIG = FeederConfig((T(8, 0), T(13, 0), T(18, 0)), 4.0)
 
 
 class FakeLink:
@@ -59,7 +59,7 @@ class FakeLink:
             "discarded_bytes": 7,
         }
 
-    def set_status(self, logic_state=LogicState.WAITING, revolution=1.5):
+    def set_status(self, logic_state=LogicState.WAITING, revolution=4.0):
         self.last_status = StatusMessage(
             7, logic_state, T(14, 23, 5), CONFIG.feed_times, revolution, (142, 87, 120, 133)
         )

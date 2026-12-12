@@ -105,7 +105,7 @@ async def test_lost_reply_resends_identical_frame(make_link):
 
     device = ScriptedDevice(drop_first)
     link, _ = await make_link(device)
-    result = await link.send(SetRevolution(1.5))
+    result = await link.send(SetRevolution(2.0))
     assert result.outcome is Outcome.ACK
     assert result.attempts == 2
     assert calls[0] == calls[1]  # same SEQ and payload

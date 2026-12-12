@@ -91,15 +91,16 @@ async def test_time_sync_ack_and_nacks(make_rig):
 
 async def test_set_revolution(make_rig):
     rig = await make_rig()
-    assert await rig.cmd(MsgType.CMD_SET_REVOLUTION, 1, struct.pack("<f", 1.5)) == Frame(
+    assert await rig.cmd(MsgType.CMD_SET_REVOLUTION, 1, struct.pack("<f", 2.0)) == Frame(
         MsgType.ACK, 1
     )
-    assert rig.sim.revolution == pytest.approx(1.5)
-    for seq, value in enumerate((0.0, -1.0, 10.5, float("nan"), float("inf")), start=2):
+    assert rig.sim.revolution == pytest.approx(2.0)
+    bad = (0.0, -1.0, 1.5, 11.0, float("nan"), float("inf"))
+    for seq, value in enumerate(bad, start=2):
         assert await rig.cmd(MsgType.CMD_SET_REVOLUTION, seq, struct.pack("<f", value)) == nack(
             seq, 2
         )
-    assert rig.sim.revolution == pytest.approx(1.5)
+    assert rig.sim.revolution == pytest.approx(2.0)
     assert await rig.cmd(MsgType.CMD_SET_REVOLUTION, 9, b"\x00") == nack(9, 1)
 
 
@@ -134,18 +135,36 @@ async def test_spin_stop_and_queue_full(make_rig):
     assert rig.sim.executed.count(MsgType.CMD_SPIN) == 3
 
 
-async def test_spin_direction_payload(make_rig):
-    rig = await make_rig()
-    assert (await rig.cmd(MsgType.CMD_SPIN, 1, b"\x00")).type == MsgType.ACK
-    assert (await rig.cmd(MsgType.CMD_SPIN, 2, b"\x01")).type == MsgType.ACK
-    assert await rig.cmd(MsgType.CMD_SPIN, 3, b"\x02") == nack(3, 2)
-    assert await rig.cmd(MsgType.CMD_SPIN, 4, b"\x01\x00") == nack(4, 1)
-    assert rig.sim.spin_directions == [SpinDirection.FORWARD, SpinDirection.REVERSE]
-    assert rig.sim.queue_length == 2
+async def test_spin_direction_and_count_payload(make_rig):
+    rig = await make_rig(queue_capacity=10)
+    ok = [b"", b"\x00", b"\x01", b"\x00\x03", b"\x01\x0a", b"\x00\x00"]
+    for seq, payload in enumerate(ok, start=1):
+        assert (await rig.cmd(MsgType.CMD_SPIN, seq, payload)).type == MsgType.ACK
+    for seq, payload in enumerate([b"\x02", b"\x02\x01", b"\x00\x0b"], start=10):
+        assert await rig.cmd(MsgType.CMD_SPIN, seq, payload) == nack(seq, 2)
+    F, R = SpinDirection.FORWARD, SpinDirection.REVERSE
+    assert rig.sim.spins == [(F, 0), (F, 0), (R, 0), (F, 3), (R, 10), (F, 0)]
+    assert rig.sim.queue_length == 6
+
+
+@pytest.mark.parametrize(
+    ("payload", "revolution", "turns"),
+    [
+        (b"", 2.0, 2 * 1.25),  # forward: each sequence = 1/4 back + 1 forward
+        (b"\x01", 2.0, 2.0),  # reverse: full turns back, no back-off
+        (b"\x00\x03", 2.0, 3 * 1.25),  # n overrides revolution
+        (b"\x01\x01", 4.0, 1.0),
+    ],
+)
+async def test_portion_duration_by_direction_and_count(make_rig, payload, revolution, turns):
+    rig = await make_rig(seconds_per_revolution=100.0)
+    await rig.cmd(MsgType.CMD_SET_REVOLUTION, 1, struct.pack("<f", revolution))
+    await rig.cmd(MsgType.CMD_SPIN, 2, payload)
+    assert rig.sim._motor_remaining == pytest.approx(turns * 100.0, abs=1.0)
 
 
 async def test_portion_duration_and_queue_progress(make_rig):
-    rig = await make_rig(seconds_per_revolution=0.1)
+    rig = await make_rig(seconds_per_revolution=0.08)  # 0.1 s per forward sequence
     await rig.cmd(MsgType.CMD_SPIN, 1)
     await rig.cmd(MsgType.CMD_SPIN, 2)
     assert rig.sim.logic_state is LogicState.FEEDING
@@ -164,7 +183,7 @@ async def test_unknown_and_stm_types_from_host_get_nack_1(make_rig):
 
 async def test_wrong_length_for_spin_and_stop(make_rig):
     rig = await make_rig()
-    assert await rig.cmd(MsgType.CMD_SPIN, 1, b"\x01\x00") == nack(1, 1)  # 0 or 1 byte allowed
+    assert await rig.cmd(MsgType.CMD_SPIN, 1, b"\x01\x00\x00") == nack(1, 1)  # 0-2 bytes allowed
     assert await rig.cmd(MsgType.CMD_STOP, 2, b"\x01") == nack(2, 1)
 
 

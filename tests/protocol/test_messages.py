@@ -29,9 +29,11 @@ T = datetime.time
 COMMAND_FRAMES: list[tuple[Command, int, str]] = [
     (Heartbeat(), 1, "AA 00 01 00 AD FF"),
     (TimeSync(T(12, 34, 56)), 2, "AA 04 02 03 0C 22 38 50 75"),
-    (SetRevolution(1.5), 3, "AA 0B 03 04 00 00 C0 3F EF 2C"),
+    (SetRevolution(2.0), 3, "AA 0B 03 04 00 00 00 40 C3 B5"),
     (Spin(), 4, "AA 0A 04 00 99 C7"),
     (Spin(SpinDirection.REVERSE), 5, "AA 0A 05 01 01 8B 24"),
+    (Spin(SpinDirection.FORWARD, 3), 6, "AA 0A 06 02 00 03 38 2E"),
+    (Spin(SpinDirection.REVERSE, 2), 7, "AA 0A 07 02 01 02 9C 7B"),
     (
         SetFeedTimes((T(8), T(13), T(18))),
         5,
@@ -63,7 +65,7 @@ def test_command_flags_and_describe() -> None:
     assert not Heartbeat.expects_reply
     assert not Spin.idempotent
     assert Stop.idempotent
-    assert SetRevolution(1.5).describe() == "SET_REVOLUTION 1.50"
+    assert SetRevolution(2.0).describe() == "SET_REVOLUTION 2"
     assert (
         SetFeedTimes((T(8), T(13), T(18))).describe() == "SET_FEED_TIMES 08:00:00 13:00:00 18:00:00"
     )
@@ -129,4 +131,18 @@ def test_parse_nack_code() -> None:
 def test_spin_direction_describe() -> None:
     assert Spin().describe() == "SPIN"
     assert Spin(SpinDirection.REVERSE).describe() == "SPIN reverse"
+    assert Spin(SpinDirection.FORWARD, 3).describe() == "SPIN n=3"
+    assert Spin(SpinDirection.REVERSE, 2).describe() == "SPIN reverse n=2"
     assert Spin().idempotent is False
+
+
+@pytest.mark.parametrize("bad", [-1, 11, True, 1.0])
+def test_spin_sequences_validated(bad) -> None:
+    with pytest.raises(CommandValidationError):
+        Spin(SpinDirection.FORWARD, bad).to_frame(1)
+
+
+@pytest.mark.parametrize("bad", [0.0, 0.5, 1.5, 11.0, float("nan")])
+def test_set_revolution_must_be_whole_1_to_10(bad) -> None:
+    with pytest.raises(CommandValidationError):
+        SetRevolution(bad).to_frame(1)

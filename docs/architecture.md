@@ -299,7 +299,7 @@ Dodatkowo `StmLink` prowadzi `LinkStats`: odebrane ramki, błędy CRC, zgubione 
 
 ### 4.3 `sim`: symulator STM
 
-`StmSimulator` odtwarza zachowanie firmware: STATUS co 1 s z własnym licznikiem SEQ, ACK/NACK, pamięć ostatniej komendy (SEQ + typ) z zapominaniem po 5 s ciszy, kolejka 3 porcji, `NO_HB` po 5 s bez ramek, karmienie trwające `obroty × 3 s` (20 obr./min), `CMD_SPIN` z kierunkiem 0/1 (inna wartość: NACK 2), zegar od `00:00:00` do pierwszego `TIME_SYNC`.
+`StmSimulator` odtwarza zachowanie firmware: STATUS co 1 s z własnym licznikiem SEQ, ACK/NACK, pamięć ostatniej komendy (SEQ + typ) z zapominaniem po 5 s ciszy, kolejka 3 porcji, `NO_HB` po 5 s bez ramek, porcja do przodu trwająca `sekwencje × 1,25 obrotu × 6 s` (10 obr./min; sekwencja = ¼ obrotu wstecz + 1 obrót do przodu), porcja wstecz `n × 6 s`, `CMD_SPIN` z 0–2 B payloadu (kierunek 0/1, `n` 0–10; inaczej NACK 2), `CMD_SET_REVOLUTION` tylko liczba całkowita 1–10, zegar od `00:00:00` do pierwszego `TIME_SYNC`.
 Ma też „zakłócenia” sterowane z testów: gubienie N-tej odpowiedzi, psucie CRC, reset (utrata konfiguracji).
 
 Uruchamiany na dwa sposoby:
@@ -354,7 +354,7 @@ classDiagram
     Reconciler --> SystemClock
 ```
 
-**`ConfigStore`** trzyma pożądaną konfigurację (godziny karmienia, obroty) w `/var/lib/feeder/config.json`. Zapis jest atomowy (plik tymczasowy, `fsync`, `rename`), więc odcięcie zasilania nie zostawi uszkodzonego pliku. Zmiana konfiguracji to zdarzenie na magistrali.
+**`ConfigStore`** trzyma pożądaną konfigurację (godziny karmienia, liczba sekwencji na porcję, pole `revolution`: liczba całkowita 1–10) w `/var/lib/feeder/config.json`. Zapis jest atomowy (plik tymczasowy, `fsync`, `rename`), więc odcięcie zasilania nie zostawi uszkodzonego pliku. Zmiana konfiguracji to zdarzenie na magistrali.
 
 **`Reconciler`** realizuje zasadę z [raspi.md](raspi.md) §6: przy każdym STATUS porównuje stan STM z pożądanym.
 
@@ -473,14 +473,15 @@ Zestaw komend:
 |---|---|
 | `help [komenda]` | lista komend albo opis jednej |
 | `status` | ostatni STATUS w czytelnej formie + stan łącza + czy STM jest zgodny z konfiguracją |
-| `cmd spin` | dodatkowa porcja (`CMD_SPIN`) |
-| `cmd spin -1` | porcja obrotu wstecz (`CMD_SPIN` z kierunkiem 1), np. do odblokowania podajnika; `cmd spin 1` = `cmd spin`. Przycisk FEED i harmonogram zawsze kręcą do przodu |
+| `cmd spin` | dodatkowa porcja (`CMD_SPIN`), tyle sekwencji, ile `config rev` |
+| `cmd spin N` | porcja do przodu z `N` sekwencji (1–10), tylko ten raz (`CMD_SPIN` z kierunkiem 0 i `n = N`) |
+| `cmd spin -N` | `N` pełnych obrotów wstecz (1–10), np. do odblokowania podajnika. Przycisk FEED i harmonogram zawsze kręcą do przodu |
 | `cmd stop` | zatrzymanie silnika i czyszczenie kolejki (`CMD_STOP`) |
 | `cmd sync` | wymuszony `TIME_SYNC` (z ostrzeżeniem w oknie ochronnym) |
 | `config` | pożądana konfiguracja i różnice względem STM |
 | `config times 08:00 13:00 18:00` | nowe godziny karmienia: wysłane od razu do STM z jego odpowiedzią (ACK/NACK), zapisane, o ile STM ich nie odrzuci |
-| `config rev 1.5` | obroty na porcję, tak samo jak wyżej |
-| `config push` | ponowne wysłanie zapisanej konfiguracji (godziny + obroty) do STM |
+| `config rev 2` | liczba sekwencji na porcję (liczba całkowita 1–10), tak samo jak wyżej |
+| `config push` | ponowne wysłanie zapisanej konfiguracji (godziny + sekwencje) do STM |
 | `link` | statystyki łącza: ramki, błędy CRC, zgubione STATUS, ponowienia, timeouty |
 | `log [n] [--level warn]` | ostatnie zdarzenia |
 | `camera` | stan kamery: rozdzielczość, fps, liczba widzów |
@@ -584,7 +585,7 @@ sequenceDiagram
     R->>CS: current
     R->>L: send(SetFeedTimes(08:00, 13:00, 18:00))
     L-->>R: ACK
-    R->>L: send(SetRevolution(1.5))
+    R->>L: send(SetRevolution(2))
     L-->>R: ACK
     R->>R: NTP OK? poza oknem ochronnym?
     R->>L: send(TimeSync(teraz))
@@ -610,7 +611,7 @@ Kamera zajmuje środek i większość ekranu. Panel statusu jest po prawej, term
 │                                                       │ 08:00  13:00  18:00  │
 │                  CAMERA PREVIEW                       │ next in 3h 37m       │
 │                  (MJPEG, 16:9)                        │                      │
-│                                                       │ PORTION  1.5 rev     │
+│                                                       │ PORTION  2 seq       │
 │                                                       │                      │
 │                                                       │ SENSORS [mm]         │
 │                                                       │ 1 ▇▇▇▇▇▁▁   142      │
@@ -620,7 +621,7 @@ Kamera zajmuje środek i większość ekranu. Panel statusu jest po prawej, term
 ├───────────────────────────────────────────────────────┴──────────────────────┤
 │ TERMINAL                                                         [ ▾ hide ]  │
 │ feeder> status                                                               │
-│ state=WAITING  time=14:23:05  rev=1.50  feed=08:00 13:00 18:00  sync=OK      │
+│ state=WAITING  time=14:23:05  rev=2     feed=08:00 13:00 18:00  sync=OK      │
 │ feeder> cmd spin                                                             │
 │ ✓ SPIN: ACK (seq 142, 1 send)                                                │
 │ ! 14:23:07 reconciler: TIME_SYNC deferred (guard window 13:00)               │
@@ -645,7 +646,7 @@ Dwa rodzaje danych:
 | | Plik | Kto zmienia |
 |---|---|---|
 | Ustawienia aplikacji (port, prędkość, kamera, host, ścieżki, timeouty) | `/etc/feeder/feeder.toml` | administrator, wymaga restartu |
-| Konfiguracja karmnika (godziny, obroty) | `/var/lib/feeder/config.json` | użytkownik z UI / terminala, w locie |
+| Konfiguracja karmnika (godziny, sekwencje na porcję) | `/var/lib/feeder/config.json` | użytkownik z UI / terminala, w locie |
 
 ```toml
 # config/feeder.example.toml

@@ -66,7 +66,7 @@ class StatusCommand(ConsoleCommand):
         if want != times:
             _row(out, "warn", "desired", " ".join(want))
 
-        _row(out, "info", "portion", f"{stm['revolution']:.2f} rev")
+        _row(out, "info", "portion", f"{stm['revolution']:g} seq")
         _row(out, "info", "sensors", " ".join(str(s) for s in stm["sensors_mm"]) + " mm")
         _link_line(out, data["link"])
 

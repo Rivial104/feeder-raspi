@@ -214,7 +214,7 @@ export class StatusPanel {
 
   _renderPortion(stm) {
     const rev = stm ? stm.revolution : null;
-    setText(this.portion, typeof rev === "number" ? `${rev.toFixed(2)} rev` : "--");
+    setText(this.portion, typeof rev === "number" ? `${rev} seq` : "--");
   }
 
   _renderSensors(stm) {
