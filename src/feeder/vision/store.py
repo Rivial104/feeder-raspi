@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from feeder.vision.species import is_known
+from feeder.vision.species import LEGACY_IDS, is_known
 
 log = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ CREATE INDEX IF NOT EXISTS idx_captures_ts ON captures (ts);
 CREATE INDEX IF NOT EXISTS idx_captures_event ON captures (event_id);
 """
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3  # 3: species ids renamed to Latin (LEGACY_IDS)
 
 _MIGRATION_1 = """
 CREATE TABLE IF NOT EXISTS detections (
@@ -200,6 +200,12 @@ def _migrate(db: sqlite3.Connection) -> None:
             for stmt in _MIGRATION_2.split(";"):
                 if stmt.strip():
                     db.execute(stmt)
+        if version < 3:
+            # labels saved with the first (English) species ids -> Latin ids
+            db.executemany(
+                "UPDATE labels SET species = ? WHERE species = ?",
+                [(new, old) for old, new in LEGACY_IDS.items()],
+            )
         db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
         db.commit()
     except BaseException:

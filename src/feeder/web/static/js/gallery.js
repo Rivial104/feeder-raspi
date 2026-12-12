@@ -52,6 +52,59 @@ const MAX_RECENT = 5;
 const ROW_COLORS = ["#3fb950", "#58a6ff", "#d29922", "#db61a2", "#a371f7", "#39c5cf"];
 const ADVANCE_MS = 400;
 
+const MAX_RESULTS = 30;
+
+// Case- and diacritics-insensitive form; per character so lengths stay aligned for highlighting.
+function norm(text) {
+  return Array.from(text, (c) => c.toLowerCase().normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").replace(/\u0142/g, "l")).join("");
+}
+
+function speciesText(sp) {
+  return sp.latin ? `${sp.name} · ${sp.latin}` : sp.name;
+}
+
+// Matching species for a query, best first; empty query: common ones, then the two catch-alls.
+function searchSpecies(list, query) {
+  const q = norm(query.trim());
+  if (!q) {
+    const common = list.filter((sp) => sp.common && sp.id !== "other_bird" && sp.id !== "not_a_bird");
+    const tail = ["other_bird", "not_a_bird"].map((id) => list.find((sp) => sp.id === id)).filter(Boolean);
+    return { items: common, tail };
+  }
+  const hits = [];
+  list.forEach((sp, idx) => {
+    const name = norm(sp.name);
+    const latin = norm(sp.latin || "");
+    let rank;
+    if (name.startsWith(q)) rank = 0;
+    else if (name.split(/[\s-]+/).some((w) => w.startsWith(q))) rank = 1;
+    else if (latin.startsWith(q)) rank = 2;
+    else if (name.includes(q) || latin.includes(q)) rank = 3;
+    else return;
+    hits.push({ sp, rank, idx });
+  });
+  hits.sort((a, b) => a.rank - b.rank
+    || (b.sp.common ? 1 : 0) - (a.sp.common ? 1 : 0) || a.idx - b.idx);
+  return { items: hits.slice(0, MAX_RESULTS).map((h) => h.sp), tail: [] };
+}
+
+// Appends text to node with the first match of the query in bold (text nodes only).
+function appendHighlighted(node, text, query) {
+  const q = norm(query.trim());
+  const n = norm(text);
+  const at = q && n.length === text.length ? n.indexOf(q) : -1;
+  if (at < 0) {
+    node.append(document.createTextNode(text));
+    return;
+  }
+  node.append(
+    document.createTextNode(text.slice(0, at)),
+    el("b", "", text.slice(at, at + q.length)),
+    document.createTextNode(text.slice(at + q.length)),
+  );
+}
+
 function labelClass(label) {
   if (label === "bird") return "det-bird";
   return ANIMALS.has(label) ? "det-animal" : "det-other";
@@ -147,6 +200,7 @@ export class Gallery {
     this._labelMode = false;
     this._advanceTimer = 0;
     this._saveChain = Promise.resolve();
+    this._closePicker = null;
     this._recent = loadRecent();
     this._onKey = (e) => this._keydown(e);
   }
@@ -536,6 +590,7 @@ export class Gallery {
   }
 
   _renderPanel() {
+    if (this._closePicker) this._closePicker();
     this.panel.textContent = "";
     this.panel.hidden = this._rows.length === 0;
     this._rows.forEach((row, i) => this.panel.append(this._buildRow(row, i)));
@@ -552,44 +607,192 @@ export class Gallery {
       swatch,
       el("span", "gallery-score muted", row.score === null ? "label" : `bird ${Math.round(row.score * 100)}%`),
     );
-    const select = el("select", "gallery-select");
-    select.setAttribute("aria-label", `Species of bird ${i + 1}`);
-    const known = new Set();
-    const add = (value, text) => {
-      const o = el("option", "", text);
-      o.value = value;
-      select.append(o);
-    };
-    add("", "— choose —");
-    for (const sp of this._species) {
-      known.add(sp.id);
-      add(sp.id, sp.latin ? `${sp.name} · ${sp.latin}` : sp.name);
-    }
-    if (row.species && !known.has(row.species)) add(row.species, row.species);
-    select.value = row.species || "";
-    select.addEventListener("change", () => {
-      this._setSpecies(row, select.value);
-      select.blur();
-    });
-    row.select = select;
-    head.append(select);
+    head.append(this._buildPicker(row, i));
     wrap.append(head);
 
     const picks = el("div", "gallery-picks");
     this._quickPicks().forEach((id, n) => {
-      const b = button(`${n + 1} ${this._speciesName(id)}`, () => {
-        select.value = id;
-        this._setSpecies(row, id);
-      }, "btn gallery-pick");
+      const b = button(`${n + 1} ${this._speciesName(id)}`, () => this._setSpecies(row, id),
+        "btn gallery-pick");
+      b.title = this._speciesDisplay(id);
       picks.append(b);
     });
     wrap.append(picks);
     return wrap;
   }
 
+  _speciesDisplay(id) {
+    if (!id) return "";
+    const sp = this._speciesById.get(id);
+    return sp ? speciesText(sp) : id;
+  }
+
+  // Type-to-search species picker. The dropdown is position:fixed (so the scrolling panel does not
+  // clip it) and opens upwards when there is more room above, which is the usual case on a phone
+  // because the panel sits at the bottom of the screen.
+  _buildPicker(row, i) {
+    const input = el("input", "gallery-species");
+    input.type = "text";
+    input.placeholder = "Szukaj gatunku… (np. bogatka, parus)";
+    input.setAttribute("aria-label", `Species of bird ${i + 1}`);
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-expanded", "false");
+    input.autocomplete = "off";
+    input.autocapitalize = "off";
+    input.spellcheck = false;
+    input.value = this._speciesDisplay(row.species);
+
+    const list = el("div", "gallery-dropdown");
+    list.setAttribute("role", "listbox");
+    list.hidden = true;
+    let shown = [];
+    let active = 0;
+    let typed = false;
+    let isOpen = false;
+
+    const place = () => {
+      const vv = window.visualViewport;
+      const top = vv ? vv.offsetTop : 0;
+      const bottom = top + (vv ? vv.height : window.innerHeight);
+      const r = input.getBoundingClientRect();
+      const below = bottom - r.bottom - 6;
+      const above = r.top - top - 6;
+      const cap = Math.max(120, Math.round((vv ? vv.height : window.innerHeight) * 0.4));
+      const up = below < Math.min(cap, 220) && above > below;
+      const room = Math.max(80, up ? above : below);
+      list.style.maxHeight = `${Math.min(cap, room)}px`;
+      list.style.left = `${Math.max(4, r.left)}px`;
+      list.style.width = `${Math.min(r.width, window.innerWidth - 8)}px`;
+      const h = list.offsetHeight;
+      list.style.top = `${up ? Math.max(top + 2, r.top - h - 4) : r.bottom + 4}px`;
+    };
+
+    const highlight = (n, scroll) => {
+      active = n;
+      Array.from(list.querySelectorAll(".gallery-option")).forEach((o, k) => {
+        o.classList.toggle("active", k === n);
+        if (k === n && scroll) o.scrollIntoView({ block: "nearest" });
+      });
+    };
+
+    const pick = (sp) => {
+      close();
+      input.blur();
+      this._setSpecies(row, sp.id);
+    };
+
+    const render = () => {
+      const query = typed ? input.value : "";
+      const { items, tail } = searchSpecies(this._species, query);
+      shown = items.concat(tail);
+      list.textContent = "";
+      const addOption = (sp) => {
+        const o = el("div", "gallery-option");
+        o.setAttribute("role", "option");
+        appendHighlighted(o, sp.name, query);
+        if (sp.latin) {
+          const lat = el("span", "gallery-latin muted");
+          lat.append(document.createTextNode(" · "));
+          appendHighlighted(lat, sp.latin, query);
+          o.append(lat);
+        }
+        o.addEventListener("pointerdown", (e) => e.preventDefault()); // keep input focus
+        o.addEventListener("click", () => pick(sp));
+        list.append(o);
+      };
+      items.forEach(addOption);
+      if (tail.length) list.append(el("div", "gallery-divider"));
+      tail.forEach(addOption);
+      if (!shown.length) list.append(el("div", "gallery-nomatch muted", "No match"));
+      const first = shown.findIndex((sp) => sp.id === row.species);
+      active = typed || first < 0 ? 0 : first;
+      highlight(active, !typed);
+      place();
+    };
+
+    const onOutside = (e) => {
+      if (e.target !== input && !list.contains(e.target)) close();
+    };
+    const onMove = (e) => {
+      if (e.target instanceof Node && list.contains(e.target)) return;
+      place();
+    };
+
+    const open = () => {
+      if (isOpen) return;
+      isOpen = true;
+      this._closePicker = close;
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+      this.root.append(list);
+      document.addEventListener("pointerdown", onOutside, true);
+      window.addEventListener("resize", onMove);
+      if (window.visualViewport) window.visualViewport.addEventListener("resize", onMove);
+      this.panel.addEventListener("scroll", onMove);
+      render();
+    };
+
+    function close() {
+      if (!isOpen) return;
+      isOpen = false;
+      list.hidden = true;
+      list.remove();
+      input.setAttribute("aria-expanded", "false");
+      document.removeEventListener("pointerdown", onOutside, true);
+      window.removeEventListener("resize", onMove);
+      if (window.visualViewport) window.visualViewport.removeEventListener("resize", onMove);
+      panel.removeEventListener("scroll", onMove);
+      typed = false;
+      input.value = self._speciesDisplay(row.species);
+      if (self._closePicker === close) self._closePicker = null;
+    }
+    const panel = this.panel;
+    const self = this;
+
+    input.addEventListener("focus", () => {
+      open();
+      input.select();
+    });
+    input.addEventListener("click", open);
+    input.addEventListener("input", () => {
+      typed = true;
+      open();
+      render();
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (isOpen) {
+          e.stopPropagation();
+          e.preventDefault();
+          close();
+        }
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!isOpen) {
+          open();
+          return;
+        }
+        if (shown.length) {
+          highlight((active + (e.key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length, true);
+        }
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (isOpen && shown[active]) pick(shown[active]);
+      } else if (e.key === "Tab") {
+        close();
+      }
+    });
+    input.addEventListener("blur", () => setTimeout(() => {
+      if (document.activeElement !== input) close();
+    }, 0));
+    row.input = input;
+    return input;
+  }
+
   _setSpecies(row, species) {
     row.species = species;
-    if (row.select) row.select.value = species;
+    if (row.input) row.input.value = this._speciesDisplay(species);
     this._remember(species);
     this._renderPhoto();
     this._save();
@@ -716,6 +919,7 @@ export class Gallery {
     this.viewer.hidden = true;
     this.stage.textContent = "";
     this.panel.textContent = "";
+    if (this._closePicker) this._closePicker();
     this._rows = [];
     this.status = null;
     this._viewing = -1;
@@ -723,6 +927,8 @@ export class Gallery {
   }
 
   _keydown(e) {
+    const typing = e.target && e.target.tagName === "INPUT";
+    if (typing && e.key !== "Escape") return;
     if (e.key === "Escape") {
       if (!this._closeViewer()) this.close();
     } else if (this._viewing >= 0 && e.key === "ArrowLeft") {

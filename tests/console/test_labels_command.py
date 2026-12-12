@@ -44,19 +44,19 @@ async def test_disabled(rig):
 
 async def test_output(rig, store):
     caps = [_bird(store, i) for i in range(1, 5)]
-    store.set_labels(caps[0].id, [{"box": BOX, "species": "jay"}], None)
+    store.set_labels(caps[0].id, [{"box": BOX, "species": "garrulus_glandarius"}], None)
     store.set_labels(
         caps[1].id,
-        [{"box": BOX, "species": "great_tit"}, {"box": BOX, "species": "great_tit"}],
+        [{"box": BOX, "species": "parus_major"}, {"box": BOX, "species": "parus_major"}],
         None,
     )
     store.set_labels(caps[2].id, [{"box": BOX, "species": "not_a_bird"}], None)
     out = await run(rig, store)
     lines = [x.text for x in out.lines]
     assert lines[0] == "labeled photos 3, birds still unlabeled 1"
-    assert lines[1].startswith("Great tit · Parus major") and lines[1].endswith("    2")
-    assert lines[2].startswith("Eurasian jay · Garrulus glandarius")
-    assert lines[3].startswith("Not a bird ") and "·" not in lines[3]
+    assert lines[1].startswith("Bogatka · Parus major") and lines[1].endswith("    2")
+    assert lines[2].startswith("Sójka · Garrulus glandarius")
+    assert lines[3].startswith("To nie ptak ") and "·" not in lines[3]
     assert "/api/dataset.zip" in lines[-1]
     assert any(s.style is Style.CMD for s in out.lines[-1].spans)
     json.dumps(out.to_dict())

@@ -252,7 +252,7 @@ def test_migration_from_version_0(tmp_path: Path) -> None:
     assert all(not c.analyzed and c.detections == () for c in caps)
     assert caps[1].bbox == (0.1, 0.2, 0.3, 0.4) and caps[1].path == paths[0]
     assert s.file_path(caps[1]).read_bytes() == b"P" * 100
-    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 2
+    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 3
     assert s._conn().execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert [c.id for c in s.pending_analysis()] == [2, 1]
     s.set_detections(1, [Det("bird", 14, 0.9)])
@@ -260,7 +260,7 @@ def test_migration_from_version_0(tmp_path: Path) -> None:
 
     s2 = CaptureStore(root, 10_000_000)  # reopening is a no-op
     s2.open()
-    assert s2._conn().execute("PRAGMA user_version").fetchone()[0] == 2
+    assert s2._conn().execute("PRAGMA user_version").fetchone()[0] == 3
     assert s2.stats()["count"] == 2
     assert s2.get(1).detected == ["bird"]
     s2.close()
@@ -273,7 +273,7 @@ def test_fresh_schema_matches_migrated(tmp_path: Path) -> None:
     assert "analyzed" in cols
     idx = {r[1] for r in s._conn().execute("PRAGMA index_list(detections)")}
     assert {"idx_detections_label", "idx_detections_capture"} <= idx
-    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 2
+    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 3
     s.close()
 
 
@@ -490,13 +490,13 @@ def test_migration_v1_to_v2_keeps_data(tmp_path: Path) -> None:
 
     s = CaptureStore(root, 10_000_000)
     s.open()
-    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 2
+    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 3
     got = s.get(cap.id)
     assert got is not None and got.detected == ["bird"] and got.labels == ()
     idx = {r[1] for r in s._conn().execute("PRAGMA index_list(labels)")}
     assert {"idx_labels_species", "idx_labels_capture"} <= idx
-    s.set_labels(cap.id, [{"box": BOX, "species": "great_tit"}], "bob")
-    assert s.get(cap.id).labels[0].species == "great_tit"
+    s.set_labels(cap.id, [{"box": BOX, "species": "parus_major"}], "bob")
+    assert s.get(cap.id).labels[0].species == "parus_major"
     s.close()
 
 
@@ -505,43 +505,48 @@ def test_set_labels_replace_and_to_dict(store: CaptureStore) -> None:
     other = _bird(store, ts=NOW + 1)
     store.set_labels(
         cap.id,
-        [{"box": BOX, "species": "great_tit"}, {"box": [0, 0, 1, 1], "species": "robin"}],
+        [
+            {"box": BOX, "species": "parus_major"},
+            {"box": [0, 0, 1, 1], "species": "erithacus_rubecula"},
+        ],
         "alice",
     )
-    store.set_labels(other.id, [{"box": BOX, "species": "jay"}], None)
+    store.set_labels(other.id, [{"box": BOX, "species": "garrulus_glandarius"}], None)
     got = store.get(cap.id)
     assert [(lb.species, lb.author) for lb in got.labels] == [
-        ("great_tit", "alice"),
-        ("robin", "alice"),
+        ("parus_major", "alice"),
+        ("erithacus_rubecula", "alice"),
     ]
     d = got.to_dict()["labels"][0]
-    assert d["box"] == BOX and d["species"] == "great_tit" and d["author"] == "alice"
+    assert d["box"] == BOX and d["species"] == "parus_major" and d["author"] == "alice"
     assert datetime.fromisoformat(d["time"])
-    store.set_labels(cap.id, [{"box": BOX, "species": "magpie"}], "bob")
-    assert [lb.species for lb in store.get(cap.id).labels] == ["magpie"]
-    assert [lb.species for lb in store.get(other.id).labels] == ["jay"]
+    store.set_labels(cap.id, [{"box": BOX, "species": "pica_pica"}], "bob")
+    assert [lb.species for lb in store.get(cap.id).labels] == ["pica_pica"]
+    assert [lb.species for lb in store.get(other.id).labels] == ["garrulus_glandarius"]
     store.set_labels(cap.id, [], "bob")
     assert store.get(cap.id).labels == ()
-    store.set_labels(9999, [{"box": BOX, "species": "jay"}], None)  # unknown id ignored
+    store.set_labels(
+        9999, [{"box": BOX, "species": "garrulus_glandarius"}], None
+    )  # unknown id ignored
 
 
 @pytest.mark.parametrize(
     "item",
     [
         {"box": BOX, "species": "dodo"},
-        {"box": [0.1, 0.2, 0.5], "species": "jay"},
-        {"box": [-0.1, 0.2, 0.5, 0.6], "species": "jay"},
-        {"box": [0.1, 0.2, 1.5, 0.6], "species": "jay"},
-        {"box": [0.5, 0.2, 0.5, 0.6], "species": "jay"},
-        {"box": [0.1, 0.6, 0.5, 0.2], "species": "jay"},
+        {"box": [0.1, 0.2, 0.5], "species": "garrulus_glandarius"},
+        {"box": [-0.1, 0.2, 0.5, 0.6], "species": "garrulus_glandarius"},
+        {"box": [0.1, 0.2, 1.5, 0.6], "species": "garrulus_glandarius"},
+        {"box": [0.5, 0.2, 0.5, 0.6], "species": "garrulus_glandarius"},
+        {"box": [0.1, 0.6, 0.5, 0.2], "species": "garrulus_glandarius"},
     ],
 )
 def test_set_labels_validation_keeps_old(store: CaptureStore, item: dict) -> None:
     cap = _bird(store)
-    store.set_labels(cap.id, [{"box": BOX, "species": "jay"}], None)
+    store.set_labels(cap.id, [{"box": BOX, "species": "garrulus_glandarius"}], None)
     with pytest.raises(ValueError):
         store.set_labels(cap.id, [item], None)
-    assert [lb.species for lb in store.get(cap.id).labels] == ["jay"]
+    assert [lb.species for lb in store.get(cap.id).labels] == ["garrulus_glandarius"]
 
 
 def test_recent_unlabeled_and_summary(store: CaptureStore) -> None:
@@ -549,20 +554,27 @@ def test_recent_unlabeled_and_summary(store: CaptureStore) -> None:
     cat = _add(store, ts=NOW + 3)
     store.set_detections(cat.id, [Det("cat", 15, 0.9)])
     _add(store, ts=NOW + 4)  # not analysed
-    store.set_labels(b.id, [{"box": BOX, "species": "jay"}, {"box": BOX, "species": "jay"}], "x")
-    store.set_labels(a.id, [{"box": BOX, "species": "robin"}], "x")
+    store.set_labels(
+        b.id,
+        [
+            {"box": BOX, "species": "garrulus_glandarius"},
+            {"box": BOX, "species": "garrulus_glandarius"},
+        ],
+        "x",
+    )
+    store.set_labels(a.id, [{"box": BOX, "species": "erithacus_rubecula"}], "x")
     assert [x.id for x in store.recent(10, unlabeled=True)] == [c.id]
     assert store.recent(10, before_id=c.id, unlabeled=True) == []
     assert store.label_summary() == {
         "labeled_captures": 2,
-        "per_species": {"jay": 2, "robin": 1},
+        "per_species": {"garrulus_glandarius": 2, "erithacus_rubecula": 1},
         "unlabeled_birds": 1,
     }
     rows = store.dataset_rows()
     assert [(cap.id, lb.species) for cap, lb in rows] == [
-        (a.id, "robin"),
-        (b.id, "jay"),
-        (b.id, "jay"),
+        (a.id, "erithacus_rubecula"),
+        (b.id, "garrulus_glandarius"),
+        (b.id, "garrulus_glandarius"),
     ]
 
 
@@ -570,7 +582,7 @@ def test_retention_keeps_labelled(tmp_path: Path) -> None:
     s = CaptureStore(tmp_path, max_bytes=10_000)
     s.open()
     labelled = _bird(s, ts=NOW)
-    s.set_labels(labelled.id, [{"box": BOX, "species": "jay"}], None)
+    s.set_labels(labelled.id, [{"box": BOX, "species": "garrulus_glandarius"}], None)
     empty = _add(s, ts=NOW + 1)
     s.set_detections(empty.id, [])
     unl_old = _bird(s, ts=NOW + 2)
@@ -585,4 +597,21 @@ def test_retention_keeps_labelled(tmp_path: Path) -> None:
     s._max_bytes = 50
     assert s.enforce_retention() == 1 and s.get(labelled.id) is None  # last resort
     assert s.label_summary()["per_species"] == {}  # cascade
+    s.close()
+
+
+def test_migration_v2_renames_legacy_species_ids(tmp_path: Path) -> None:
+    s = CaptureStore(tmp_path, max_bytes=10**8)
+    s.open()
+    cap = _add(s, ts=1_000.0)
+    s.set_labels(cap.id, [{"box": BOX, "species": "parus_major"}], "ann")
+    db = s._conn()
+    db.execute("UPDATE labels SET species = 'great_tit'")  # as saved by the English list
+    db.execute("PRAGMA user_version = 2")
+    db.commit()
+    s.close()
+    s = CaptureStore(tmp_path, max_bytes=10**8)
+    s.open()
+    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 3
+    assert [lb.species for lb in s.get(cap.id).labels] == ["parus_major"]
     s.close()

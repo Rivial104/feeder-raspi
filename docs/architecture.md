@@ -793,8 +793,13 @@ Konfiguracja w sekcji `[capture]` (domyślnie włączona). Zebrane zdjęcia to z
 Własny klasyfikator gatunków potrzebuje zdjęć ptaków z tego karmnika z podpisanym gatunkiem.
 - **Galeria:** filtr **Unlabeled** i przycisk **Label birds** (tryb szybkiego oznaczania: zdjęcie
   po zdjęciu, automatyczne przejście dalej, klawisze 1–5 dla ostatnio używanych gatunków, `s` pomija).
-  W podglądzie zdjęcia każdy wykryty ptak ma numer na ramce i listę gatunków (24 gatunki z polskich
-  karmników z nazwą łacińską + „Other bird”, „Not a bird”); wybór zapisuje się od razu.
+  W podglądzie zdjęcia każdy wykryty ptak ma numer na ramce i pole wyszukiwania gatunku: wpisuje
+  się fragment nazwy polskiej lub łacińskiej, bez względu na wielkość liter i polskie znaki
+  („zieba” → Zięba, „parus” → Bogatka); przed wpisaniem podpowiadane są typowe ptaki karmnika.
+  Lista (`feeder/vision/species.py`): 233 gatunki lęgowe w Polsce + zimowi goście karmników (jer,
+  jemiołuszka), nazwy **polskie i łacińskie**, oraz „Inny ptak”, „To nie ptak”. Identyfikatory to
+  nazwy łacińskie (`parus_major`); etykiety z pierwszej, angielskiej listy migrują same (schemat 3).
+  Wybór zapisuje się od razu.
 - **Dane:** tabela `labels` w `captures.db` (wersja schematu 2, migracja w miejscu): gatunek,
   ramka, autor (login Tailscale), czas. Retencja kasuje zdjęcia oznaczone dopiero na samym końcu.
 - **Eksport:** przycisk **Export** / `GET /api/dataset.zip`: wycinki ptaków (ramka + 15%) w

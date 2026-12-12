@@ -324,23 +324,28 @@ def test_species_list(client):
 
     data = client.get("/api/species").json()
     assert data["species"] == [s.to_dict() for s in SPECIES]
-    assert data["species"][0]["id"] == "great_tit"
+    assert data["species"][0]["id"] == "cygnus_olor"
 
 
 def test_put_labels_happy_path_and_actor(pclient, rig):
     headers = {"Tailscale-User-Login": "alice@example.com"}
-    body = {"labels": [{"box": BOX, "species": "great_tit"}, {"box": BOX, "species": "robin"}]}
+    body = {
+        "labels": [
+            {"box": BOX, "species": "parus_major"},
+            {"box": BOX, "species": "erithacus_rubecula"},
+        ]
+    }
     r = pclient.put("/api/captures/2/labels", json=body, headers=headers)
     assert r.status_code == 200
     data = r.json()
     assert data["id"] == 2 and data["detections"][0]["label"] == "bird"
-    assert [lb["species"] for lb in data["labels"]] == ["great_tit", "robin"]
+    assert [lb["species"] for lb in data["labels"]] == ["parus_major", "erithacus_rubecula"]
     assert data["labels"][0]["author"] == "alice@example.com"
     listed = pclient.get("/api/captures").json()["captures"]
     assert [len(c["labels"]) for c in listed] == [0, 2, 0]
     entry = [e for e in rig.events.recent() if e.source == "labels"][0]
     assert entry.actor == "alice@example.com"
-    assert entry.message == "capture 2: great_tit, robin"
+    assert entry.message == "capture 2: parus_major, erithacus_rubecula"
     cleared = pclient.put("/api/captures/2/labels", json={"labels": []}).json()
     assert cleared["labels"] == []
 
@@ -349,11 +354,11 @@ def test_put_labels_happy_path_and_actor(pclient, rig):
     "item",
     [
         {"box": BOX, "species": "dodo"},
-        {"box": [0.1, 0.1, 1.2, 0.5], "species": "jay"},
-        {"box": [-0.1, 0.1, 0.5, 0.5], "species": "jay"},
-        {"box": [0.5, 0.1, 0.5, 0.5], "species": "jay"},
-        {"box": [0.1, 0.5, 0.5, 0.4], "species": "jay"},
-        {"box": [0.1, 0.1, 0.5], "species": "jay"},
+        {"box": [0.1, 0.1, 1.2, 0.5], "species": "garrulus_glandarius"},
+        {"box": [-0.1, 0.1, 0.5, 0.5], "species": "garrulus_glandarius"},
+        {"box": [0.5, 0.1, 0.5, 0.5], "species": "garrulus_glandarius"},
+        {"box": [0.1, 0.5, 0.5, 0.4], "species": "garrulus_glandarius"},
+        {"box": [0.1, 0.1, 0.5], "species": "garrulus_glandarius"},
     ],
 )
 def test_put_labels_invalid(pclient, item):
@@ -362,7 +367,7 @@ def test_put_labels_invalid(pclient, item):
 
 
 def test_put_labels_unknown_capture_and_disabled(pclient, rig):
-    body = {"labels": [{"box": BOX, "species": "jay"}]}
+    body = {"labels": [{"box": BOX, "species": "garrulus_glandarius"}]}
     assert pclient.put("/api/captures/99/labels", json=body).status_code == 404
     off = make_client(rig, None)
     assert off.put("/api/captures/1/labels", json=body).status_code == 503
@@ -371,7 +376,9 @@ def test_put_labels_unknown_capture_and_disabled(pclient, rig):
 
 
 def test_filter_unlabeled_and_summary(pclient):
-    pclient.put("/api/captures/2/labels", json={"labels": [{"box": BOX, "species": "jay"}]})
+    pclient.put(
+        "/api/captures/2/labels", json={"labels": [{"box": BOX, "species": "garrulus_glandarius"}]}
+    )
     data = pclient.get("/api/captures?filter=unlabeled").json()
     assert [c["id"] for c in data["captures"]] == [3, 1]
     assert data["filter"] == "unlabeled"
@@ -379,7 +386,7 @@ def test_filter_unlabeled_and_summary(pclient):
     assert [c["id"] for c in page] == [1]
     assert pclient.get("/api/labels").json() == {
         "labeled_captures": 1,
-        "per_species": {"jay": 1},
+        "per_species": {"garrulus_glandarius": 1},
         "unlabeled_birds": 2,
     }
 
@@ -390,11 +397,15 @@ def test_dataset_zip(pclient, photo_service):
     headers = {"Tailscale-User-Login": "alice@example.com"}
     pclient.put(
         "/api/captures/1/labels",
-        json={"labels": [{"box": [0.0, 0.0, 0.5, 0.5], "species": "jay"}]},
+        json={"labels": [{"box": [0.0, 0.0, 0.5, 0.5], "species": "garrulus_glandarius"}]},
         headers=headers,
     )
-    pclient.put("/api/captures/2/labels", json={"labels": [{"box": BOX, "species": "robin"}]})
-    pclient.put("/api/captures/3/labels", json={"labels": [{"box": BOX, "species": "robin"}]})
+    pclient.put(
+        "/api/captures/2/labels", json={"labels": [{"box": BOX, "species": "erithacus_rubecula"}]}
+    )
+    pclient.put(
+        "/api/captures/3/labels", json={"labels": [{"box": BOX, "species": "erithacus_rubecula"}]}
+    )
     photo_service.store.file_path(photo_service.store.get(3)).unlink()  # missing file: skipped
     r = pclient.get("/api/dataset.zip")
     assert r.status_code == 200
@@ -402,14 +413,19 @@ def test_dataset_zip(pclient, photo_service):
     assert r.headers["content-disposition"].startswith('attachment; filename="feeder-dataset-')
     assert r.headers["content-disposition"].endswith('.zip"')
     zf = zipfile.ZipFile(io.BytesIO(r.content))
-    assert sorted(zf.namelist()) == ["jay/1-1.jpg", "labels.csv", "robin/2-1.jpg"]
-    jay = simplejpeg.decode_jpeg(zf.read("jay/1-1.jpg"), colorspace="BGR")
+    assert sorted(zf.namelist()) == [
+        "erithacus_rubecula/2-1.jpg",
+        "garrulus_glandarius/1-1.jpg",
+        "labels.csv",
+    ]
+    jay = simplejpeg.decode_jpeg(zf.read("garrulus_glandarius/1-1.jpg"), colorspace="BGR")
     assert jay.shape[:2] == (115, 230)  # 0.5 + 15% margin on one side, clipped at the corner
-    robin = simplejpeg.decode_jpeg(zf.read("robin/2-1.jpg"), colorspace="BGR")
+    robin = simplejpeg.decode_jpeg(zf.read("erithacus_rubecula/2-1.jpg"), colorspace="BGR")
     assert abs(robin.shape[0] - 0.25 * 1.3 * 200) <= 2
     assert abs(robin.shape[1] - 0.25 * 1.3 * 400) <= 2
     rows = zf.read("labels.csv").decode().splitlines()
     assert rows[0] == "file,species,capture_id,time,x0,y0,x1,y1,author"
     assert len(rows) == 3
-    assert rows[1].startswith("jay/1-1.jpg,jay,1,") and rows[1].endswith(",alice@example.com")
+    assert rows[1].startswith("garrulus_glandarius/1-1.jpg,garrulus_glandarius,1,")
+    assert rows[1].endswith(",alice@example.com")
     assert ",0.2500,0.2500,0.5000,0.5000," in rows[2]

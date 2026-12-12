@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from feeder.console.base import CommandContext, ConsoleCommand, ConsoleOutput, Level, cmd
-from feeder.vision.species import SPECIES_BY_ID
+from feeder.vision.species import display_name
 
 
 class LabelsCommand(ConsoleCommand):
@@ -28,9 +28,7 @@ class LabelsCommand(ConsoleCommand):
             f"birds still unlabeled {summary['unlabeled_birds']}"
         )
         for sid, n in summary["per_species"].items():  # already sorted by count
-            sp = SPECIES_BY_ID.get(sid)
-            name = (f"{sp.name} · {sp.latin}" if sp.latin else sp.name) if sp else sid
-            out.info(f"{name:<44}{n:>5}")
+            out.info(f"{display_name(sid):<44}{n:>5}")
         return out.parts(
             Level.INFO,
             "label photos in the gallery; export the training set with ",

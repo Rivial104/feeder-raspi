@@ -216,9 +216,18 @@ def test_species_labelling(browser, app_url):
         page.get_by_role("button", name="Captures").click()
         page.wait_for_selector(".gallery", state="visible", timeout=5_000)
         page.get_by_role("button", name="Label birds").click()
-        select = page.locator(".gallery .gallery-select").first
-        select.wait_for(state="visible", timeout=10_000)
-        select.select_option(label="Great tit · Parus major")
+        picker = page.locator(".gallery .gallery-species").first
+        picker.wait_for(state="visible", timeout=10_000)
+        picker.fill("zieba")
+        page.get_by_text("Zięba", exact=False).first.wait_for(state="visible", timeout=5_000)
+        assert "Zięba" in page.locator(".gallery .gallery-option").first.inner_text()
+        assert "Fringilla coelebs" in page.locator(".gallery .gallery-option").first.inner_text()
+        picker.fill("bogat")
+        page.locator(".gallery .gallery-option").first.wait_for(state="visible", timeout=5_000)
+        assert (
+            "Bogatka · Parus major" in page.locator(".gallery .gallery-option").first.inner_text()
+        )
+        picker.press("Enter")
         page.wait_for_function(
             "document.querySelector('.gallery .gallery-save').textContent.includes('saved')",
             timeout=5_000,
@@ -227,7 +236,7 @@ def test_species_labelling(browser, app_url):
         resp = page.request.get(f"{app_url}/api/captures?filter=birds")
         assert resp.ok
         labels = [lab for c in resp.json()["captures"] for lab in c.get("labels", [])]
-        assert any(lab["species"] == "great_tit" for lab in labels)
+        assert any(lab["species"] == "parus_major" for lab in labels)
         stats = page.request.get(f"{app_url}/api/labels").json()
         assert stats["labeled_captures"] >= 1
         assert errors == []
