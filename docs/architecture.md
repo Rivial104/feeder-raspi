@@ -682,6 +682,7 @@ Ustawienia są ładowane przez `tomllib` (w bibliotece standardowej) do `datacla
 
 - Aplikacja słucha tylko na `127.0.0.1:8080`. Nie jest widoczna w LAN-ie ani w internecie.
 - Wystawienie w tailnecie: `sudo tailscale serve --bg 8080`. Strona jest pod `https://<nazwa-raspi>.<tailnet>.ts.net`, z certyfikatem TLS. WebSocket i stream MJPEG działają przez to proxy.
+- Konfiguracja `tailscale serve` jest zapisana pod pełną nazwą DNS maszyny. Po zmianie nazwy Raspi trzeba ją wystawić na nowo: `sudo tailscale serve reset && sudo tailscale serve --bg 8080` (inaczej przeglądarka dostaje błąd TLS `internal error`).
 - `tailscale serve` dodaje nagłówki `Tailscale-User-Login` / `Tailscale-User-Name`. Aplikacja zapisuje je przy każdej komendzie („kto nakarmił”). Te nagłówki są wiarygodne tylko dlatego, że aplikacja nie przyjmuje połączeń z innych adresów niż localhost.
 - Dostęp ograniczasz w ACL Tailscale. Dla urządzenia bez ekranu warto wyłączyć wygasanie klucza (Key expiry) w panelu Tailscale.
 - Terminal wykonuje tylko komendy z rejestru, nigdy powłoki systemowej.

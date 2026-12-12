@@ -1,3 +1,102 @@
+# Debug: strona nie działa po zmianie nazwy hosta na `feeder` (rozwiązane, 2026-12-12)
+
+**Rozwiązanie:** ponowne wystawienie strony na Raspi (`sudo tailscale serve reset`, potem
+`sudo tailscale serve --bg 8080`), patrz krok 2 procedury niżej. Strona działa pod
+`https://feeder.tail4f50ea.ts.net`. Nazwę w skryptach i dokumentacji zmieniono, a w
+`docs/architecture.md` (§9) dopisano uwagę o zmianie nazwy maszyny.
+
+## Objawy
+
+- Nazwa Raspi zmieniona z `adhms-uav1` na `feeder` (hostname + Tailscale). W panelu Tailscale
+  maszyna widnieje już jako `feeder`.
+- Strona `https://feeder.tail4f50ea.ts.net` nie działa. Stary adres
+  (`adhms-uav1.tail4f50ea.ts.net`) też nie, bo przestał się rozwiązywać.
+
+## Ustalone fakty (z laptopa, WSL, 2026-12-12)
+
+| Obszar | Wynik | Źródło |
+|---|---|---|
+| DNS | `feeder.tail4f50ea.ts.net` → `100.104.201.73` | `getent hosts feeder` |
+| Sieć | ping `100.104.201.73`: 0% strat, 1–5 ms | `ping` |
+| HTTPS | `curl https://feeder.tail4f50ea.ts.net/` → `tlsv1 alert internal error`: serwer zrywa handshake TLS, zanim dojdzie do HTTP | `curl` |
+| SSH | `Host key verification failed`: w `known_hosts` laptopa nie ma wpisu dla nowej nazwy; to nie błąd Raspi | `ssh` |
+| Tailscale w WSL | `Logged out`; ruch idzie przez Tailscale na Windows | `tailscale status` |
+
+Ping i handshake TLS docierają do Raspi, więc sieć i ACL przepuszczają ruch. Problem leży w
+`tailscale serve` na Raspi.
+
+## Hipoteza
+
+`tailscale serve` zapisuje konfigurację HTTPS pod pełną nazwą DNS maszyny, np.
+`"Web": {"adhms-uav1.tail4f50ea.ts.net:443": ...}`. Po zmianie nazwy przeglądarka łączy się z SNI
+`feeder.tail4f50ea.ts.net`. Dla tej nazwy nie ma wpisu w konfiguracji, więc `tailscaled` zrywa
+handshake (`internal error`). Aplikacja na `127.0.0.1:8080` najpewniej działa normalnie.
+
+Mniej prawdopodobne:
+- certyfikat dla nowej nazwy jeszcze się nie wystawił (Let's Encrypt; pierwsze wystawienie trwa
+  kilkanaście sekund, przy limitach dłużej);
+- usługa `feeder` nie wstała po restarcie (wtedy byłby błąd 502, a nie błąd TLS).
+
+## Procedura na Raspi
+
+### 1. Diagnoza (przed zmianami)
+
+```bash
+hostname; grep 127.0.1.1 /etc/hosts
+tailscale status --self --peers=false
+tailscale serve status
+tailscale serve status --json
+systemctl is-active feeder
+curl -m 5 -s localhost:8080/api/health; echo "  [curl exit $?]"
+curl -m 30 -sS -o /dev/null -w "%{http_code}\n" https://feeder.tail4f50ea.ts.net/api/health
+```
+
+| Wynik | Wniosek |
+|---|---|
+| w `serve status --json` klucz `adhms-uav1.tail4f50ea.ts.net:443` | hipoteza potwierdzona, przejdź do kroku 2 |
+| w `serve status --json` klucz `feeder.tail4f50ea.ts.net:443` | konfiguracja jest dobra; problem z certyfikatem, przejdź do kroku 3 |
+| `curl localhost:8080` nie zwraca `{"status":"ok",...}` | usługa nie działa: `journalctl -u feeder -b --no-pager \| tail -50` |
+| w `/etc/hosts` nadal `127.0.1.1 adhms-uav1` | zmienić na `127.0.1.1 feeder` (inaczej `sudo` wypisuje `unable to resolve host`) |
+
+### 2. Naprawa: ponowne wystawienie strony
+
+```bash
+sudo tailscale serve reset
+sudo tailscale serve --bg 8080
+tailscale serve status        # oczekiwane: https://feeder.tail4f50ea.ts.net → http://127.0.0.1:8080
+curl -m 60 -sS https://feeder.tail4f50ea.ts.net/api/health
+```
+
+Pierwsze zapytanie może trwać dłużej, bo w tym czasie wystawia się certyfikat.
+
+### 3. Jeśli nadal `internal error`: certyfikat
+
+```bash
+cd /tmp && sudo tailscale cert feeder.tail4f50ea.ts.net    # pokaże błąd wystawienia, jeśli jest
+sudo rm -f /tmp/feeder.tail4f50ea.ts.net.{crt,key}
+journalctl -u tailscaled --since "15 min ago" --no-pager | grep -iE "cert|acme|serve"
+```
+
+### 4. SSH z laptopa
+
+Pierwsze `ssh rivial@feeder` zapyta o fingerprint. Klucz hosta się nie zmienił, więc można
+bezpiecznie potwierdzić. Stare wpisy usuwa `ssh-keygen -R adhms-uav1`.
+
+## Po naprawie
+
+- Zmienić nazwę w repo: `tools/export_yolo.sh` (domyślny `PI_HOST`), `docs/hardware-test.md`.
+- Dopisać w `docs/architecture.md` (§9): po zmianie nazwy maszyny trzeba ponownie uruchomić
+  `tailscale serve reset` i `tailscale serve --bg 8080`.
+- Zaktualizować zakładki i skrót na telefonie (nowy adres).
+
+## Otwarte pytania
+
+- [ ] Pod jaką nazwą `tailscale serve status --json` trzyma konfigurację?
+- [ ] Czy po `serve reset` + `serve --bg 8080` strona działa z PC i z telefonu?
+- [ ] Czy `/etc/hosts` ma nową nazwę?
+
+---
+
 # Debug: strona przestaje odpowiadać po pewnym czasie (rozwiązane, 2026-12-12)
 
 ## Przyczyna (ustalona 2026-12-12, 01:10)

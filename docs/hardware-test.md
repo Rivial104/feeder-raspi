@@ -95,7 +95,7 @@ Usługa słucha tylko na `127.0.0.1:8080`, więc z PC wchodzi się tunelem SSH (
 
 ```bash
 # na PC
-ssh -L 8080:localhost:8080 rivial@adhms-uav1
+ssh -L 8080:localhost:8080 rivial@feeder
 # w przeglądarce na PC: http://localhost:8080
 ```
 

@@ -6,10 +6,10 @@
 # directory and prints the commands that put it on the Pi at
 # /var/lib/feeder/models/yolo11n.onnx (owned by user "feeder").
 #
-# Usage: tools/export_yolo.sh [PI_HOST]     (default PI_HOST: adhms-uav1)
+# Usage: tools/export_yolo.sh [PI_HOST]     (default PI_HOST: feeder)
 set -euo pipefail
 
-PI_HOST="${1:-adhms-uav1}"
+PI_HOST="${1:-feeder}"
 DEST="$PWD/yolo11n.onnx"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
