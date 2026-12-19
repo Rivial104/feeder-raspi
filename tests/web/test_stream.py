@@ -1,4 +1,4 @@
-"""/stream.mjpg, /snapshot.jpg and the camera part of /api/state (TestClient, sync tests)."""
+"""/stream.mjpg and the camera part of /api/state (TestClient, sync tests)."""
 
 from __future__ import annotations
 
@@ -62,20 +62,10 @@ def wait_until(cond, limit: float = 3.0) -> bool:
     return cond()
 
 
-def test_snapshot(cam):
-    client, service, _ = cam
-    assert wait_until(lambda: service.hub.frames > 0)
-    response = client.get("/snapshot.jpg")
-    assert response.status_code == 200
-    assert response.headers["content-type"] == "image/jpeg"
-    assert "no-store" in response.headers["cache-control"]
-    assert response.content.startswith(b"\xff\xd8")
-
-
-def test_snapshot_without_preview_is_503(rig):
+def test_stream_without_preview_is_503(rig):
     with TestClient(create_app(make_context(rig))) as client:
-        assert client.get("/snapshot.jpg").status_code == 503
         assert client.get("/stream.mjpg").status_code == 503
+        assert client.get("/snapshot.jpg").status_code == 404
 
 
 def test_stream_delivers_jpeg_parts(cam):

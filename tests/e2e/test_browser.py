@@ -151,17 +151,35 @@ def test_gallery_buttons(browser, app_url):
     context, page, errors = _open(browser, app_url, viewport={"width": 1400, "height": 900})
     try:
         page.wait_for_selector('#conn[data-state="open"]', timeout=10_000)
+        toolbar = page.locator("#camera .toolbar button:visible")
+        assert toolbar.all_inner_texts() == ["Fullscreen", "Captures", "Stats"]
         page.wait_for_timeout(3000)  # fake camera motion -> captures -> fake "bird" tags
-        page.get_by_role("button", name="Birds").click()
+        page.get_by_role("button", name="Captures").click()
         page.wait_for_selector(".gallery", state="visible", timeout=5_000)
+        page.locator(".gallery-tabs").get_by_role("button", name="Birds").click()
         page.wait_for_selector(".gallery img", timeout=10_000)
         page.wait_for_timeout(800)
         _shot(page, "gallery-birds")
         assert "Birds" in page.locator(".gallery").inner_text()
-        page.keyboard.press("Escape")
+
+        # Photo viewer: the boxes can be hidden to look at the bird itself.
+        page.locator(".gallery-cell").first.click()
+        box = page.locator(".gallery-photo .gallery-box").first
+        box.wait_for(state="visible", timeout=5_000)
+        page.get_by_role("button", name="Hide boxes").click()
+        box.wait_for(state="hidden", timeout=2_000)
+        _shot(page, "viewer-no-boxes")
+        page.keyboard.press("ArrowRight")  # the choice stays while browsing
+        page.wait_for_timeout(300)
+        assert page.get_by_role("button", name="Show boxes").is_visible()
+        page.keyboard.press("b")
+        page.locator(".gallery-photo .gallery-box").first.wait_for(state="visible", timeout=2_000)
+        page.locator(".gallery-photo").click()  # tapping the photo toggles too
+        page.locator(".gallery-photo .gallery-box").first.wait_for(state="hidden", timeout=2_000)
+
+        page.keyboard.press("Escape")  # back to the grid
+        page.keyboard.press("Escape")  # close the gallery
         page.wait_for_selector(".gallery", state="hidden", timeout=5_000)
-        page.get_by_role("button", name="Captures").click()
-        page.wait_for_selector(".gallery", state="visible", timeout=5_000)
         assert errors == []
     finally:
         context.close()

@@ -154,7 +154,7 @@ pole widzenia), 2592×1944. Domyślnie `main_size = [1920, 1080]`.
 | # | Co zrobić | Czego się spodziewać |
 |---|---|---|
 | 13 | `camera` | `running`, `ov5647`, `fps` ~15, `frames` rośnie, `errors 0` |
-| 14 | przycisk Snapshot na stronie | ostre zdjęcie, **naturalne kolory** (niebieskawa skóra = zamienione R i B) **[odeślij]** zdjęcie albo opis |
+| 14 | Captures → zdjęcie → Download | ostre zdjęcie, **naturalne kolory** (niebieskawa skóra = zamienione R i B) **[odeślij]** zdjęcie albo opis |
 | 15 | podgląd na stronie | płynny obraz ~10 kl./s; `camera` pokazuje `viewers 1`, po zamknięciu karty `0` |
 | 16 | pole widzenia | jeśli obraz jest za bardzo „przybliżony”, w `/etc/feeder/feeder.toml` ustaw `[camera]` `main_size = [1296, 972]` i `lores_size = [640, 480]`, restart, porównaj |
 | 17 | obciążenie, z otwartym podglądem i bez | `top` (CPU procesu python), `vcgencmd measure_temp`, `vcgencmd get_throttled` (ma być `0x0`) **[odeślij]** |

@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from feeder.camera.base import CameraFrame, FrameSink
-from feeder.camera.jpeg import encode_lores, encode_main
+from feeder.camera.jpeg import encode_lores
 from feeder.core.lifecycle import Service
 
 log = logging.getLogger(__name__)
@@ -24,10 +24,9 @@ log = logging.getLogger(__name__)
 class MjpegPreview(FrameSink, Service):
     name = "preview"
 
-    def __init__(self, fps: float = 10.0, quality: int = 75, snapshot_quality: int = 90) -> None:
+    def __init__(self, fps: float = 10.0, quality: int = 75) -> None:
         self._interval = 1.0 / fps
         self._quality = quality
-        self._snapshot_quality = snapshot_quality
         self._latest: CameraFrame | None = None  # written by the camera thread
         self._watching = threading.Event()
         self._stop = threading.Event()
@@ -119,13 +118,6 @@ class MjpegPreview(FrameSink, Service):
             self.viewers -= 1
             if self.viewers == 0:
                 self._watching.clear()
-
-    async def snapshot(self) -> bytes | None:
-        """Full-resolution JPEG of the newest main frame, or None before the first frame."""
-        frame = self._latest
-        if frame is None:
-            return None
-        return await asyncio.to_thread(encode_main, frame, self._snapshot_quality)
 
     def stats(self) -> dict[str, Any]:
         return {

@@ -141,7 +141,7 @@ feeder-raspi/
 │   └── web/
 │       ├── server.py                # create_app(), lifespan
 │       ├── api.py                   # REST
-│       ├── stream.py                # /stream.mjpg, /snapshot.jpg
+│       ├── stream.py                # /stream.mjpg
 │       ├── ws.py                    # WebSocketHub
 │       └── static/
 │           ├── index.html
@@ -428,7 +428,6 @@ classDiagram
     class MjpegPreview {
         +viewers: int
         +subscribe() AsyncIterator~bytes~
-        +snapshot() bytes
     }
     class SharedMemorySink {
         +offer(frame: CameraFrame)
@@ -444,7 +443,6 @@ classDiagram
 
 - **Kamera nigdy nie czeka na odbiorców.** `FrameSink.offer()` tylko podmienia „najnowszą klatkę” odbiorcy i budzi jego wątek. Zajęty odbiorca pomija klatki zamiast je kolejkować, więc wolna przeglądarka ani wolny model nie spowalniają kamery ani siebie nawzajem.
 - **`MjpegPreview` koduje JPEG tylko wtedy, gdy ktoś ogląda** (licznik widzów). Kamera działa zawsze, ale Pi 5 nie ma sprzętowego kodera JPEG ani H.264; kodowanie bez widzów marnowałoby CPU potrzebne później do analizy. Kodowanie `lores` (YUV420 przez `simplejpeg`) przy 10 fps to niewielki ułamek jednego rdzenia.
-- `snapshot()` koduje na żądanie ostatnią klatkę `main`, czyli zdjęcie w pełnej rozdzielczości.
 - `SharedMemorySink` (później) kopiuje klatki do bufora w `multiprocessing.shared_memory`, z którego czyta proces `vision` (§12).
 - `Picamera2Camera`: pętla `capture_request()` w osobnym wątku, `make_array("main")` / `make_array("lores")`, `release()`. Po błędzie kamery: zdarzenie w logu i ponowny start z odstępem.
 - Camera Module 3 ma autofokus. Przy ptakach blisko obiektywu lepiej ustawić stałą ostrość (`AfMode` ręczny + `LensPosition`) niż ciągły AF, który „pływa” przy ruchu.
@@ -504,7 +502,6 @@ Ważne: **ustawienia zmieniamy przez `config`, nie przez surowe komendy.** Gdyby
 | `GET /api/events?limit=100` | dziennik zdarzeń |
 | `GET /api/health` | do monitoringu: 200, gdy łącze `CONNECTED` |
 | `GET /stream.mjpg` | podgląd MJPEG |
-| `GET /snapshot.jpg` | pojedyncza klatka w pełnej rozdzielczości |
 | `GET /api/vision/visits`, `GET /api/vision/stats` | (później) wizyty ptaków i statystyki |
 | `POST /api/vision/visits` | (później) wyniki z analizy wykonanej na PC |
 | `WS /ws` | kanał na żywo (niżej) |
@@ -620,7 +617,7 @@ Kamera zajmuje środek i większość ekranu. Panel statusu jest po prawej, term
 │                                                       │ SENSORS [mm]         │
 │                                                       │ 1 ▇▇▇▇▇▁▁   142      │
 │                                                       │ 2 ▇▇▇▁▁▁▁    87      │
-│  [📷 snapshot] [⛶ fullscreen]          15 fps · 360p   │ ...                  │
+│  [⛶ fullscreen] [captures] [stats]     15 fps · 360p   │ ...                  │
 │                                                       │ [ FEED ]  [ STOP ]   │
 ├───────────────────────────────────────────────────────┴──────────────────────┤
 │ TERMINAL                                                         [ ▾ hide ]  │
@@ -635,7 +632,7 @@ Kamera zajmuje środek i większość ekranu. Panel statusu jest po prawej, term
 
 - Układ: CSS Grid (`grid-template-areas: "header header" "camera status" "terminal terminal"`), kamera z `object-fit: contain`.
 - Telefon (wąski ekran): kamera, pod nią status, pod nim terminal.
-- Kamera: `<img src="/stream.mjpg">`, ponowne podłączenie po błędzie, zdjęcie przez `/snapshot.jpg`, pełny ekran przez Fullscreen API. Gdy karta jest w tle (`visibilitychange`), przeglądarka odłącza się od streamu, żeby nie zużywać łącza; kamera działa dalej.
+- Kamera: `<img src="/stream.mjpg">`, ponowne podłączenie po błędzie, pełny ekran przez Fullscreen API. Pod obrazem tylko trzy przyciski: **Fullscreen**, **Captures**, **Stats** (zdjęcia w pełnej rozdzielczości są w galerii, przycisk Download). Gdy karta jest w tle (`visibilitychange`), przeglądarka odłącza się od streamu, żeby nie zużywać łącza; kamera działa dalej.
 - Później: nakładka `<canvas>` nad obrazem z ramkami wykrytych ptaków i nazwą gatunku oraz zakładka ze statystykami.
 - Status: aktualizowany z WebSocketu; stan łącza kolorem (zielony / żółty / czerwony); wyraźny baner, gdy STM nie zgadza się z konfiguracją, NTP nie jest zsynchronizowany albo `logic_state = NO_HB`.
 - Terminal: historia (↑/↓, zapisywana w `localStorage`), uzupełnianie Tab z listy komend z `hello`, kolorowanie poziomów, w terminalu widać też zdarzenia `warn`/`error`.
@@ -778,8 +775,10 @@ Konfiguracja w sekcji `[capture]` (domyślnie włączona). Zebrane zdjęcia to z
   (`motion event 12: bird (87%)`). Brak modelu lub `onnxruntime` wyłącza tylko tagowanie.
 - **Retencja:** przy przekroczeniu limitu najpierw kasowane są zdjęcia, na których detektor nic
   nie znalazł, dopiero potem najstarsze.
-- **UI:** przyciski **Captures** i **Birds** pod obrazem; w galerii filtry All / Animals / Birds,
-  ramki z etykietą na miniaturach i na pełnym zdjęciu. Terminal: `captures`, `captures birds`.
+- **UI:** przycisk **Captures** pod obrazem; w galerii filtry All / Animals / Birds,
+  ramki z etykietą na miniaturach i na pełnym zdjęciu. Ramki na pełnym zdjęciu można ukryć
+  (przycisk **Hide boxes**, klawisz `b` albo dotknięcie zdjęcia), żeby przyjrzeć się ptakowi;
+  wybór zostaje przy przechodzeniu między zdjęciami, do wyjścia z podglądu. Terminal: `captures`, `captures birds`.
 - **Konfiguracja:** sekcja `[detector]` (`model`, `confidence`, `threads`); `--check` sprawdza
   model i `onnxruntime`. `install.sh` instaluje `onnxruntime` z numpy przypiętym do wersji z apt.
 - Migracja bazy: istniejące `captures.db` dostają kolumnę `analyzed` i tabelę `detections`
@@ -874,7 +873,7 @@ sprzęcie: limit 3 porcji w kolejce obejmuje porcję w trakcie (czwarty `CMD_SPI
 | 3 | Logika karmnika | `ConfigStore`, `SystemClock`, `Reconciler`, `FeederState`, `FeederService` | reset symulatora → po ≤ 2 s konfiguracja odtworzona; testy okna ochronnego i NTP |
 | 4 | Konsola | `Console`, rejestr, komendy z §4.7 | testy konsoli; tymczasowo prosty REPL w terminalu (`python -m feeder --sim --repl`) |
 | 5 | Serwer WWW | FastAPI, REST, `WebSocketHub`, statyczna strona „szkielet” | `curl /api/state`, komendy przez WebSocket działają |
-| 6 | Kamera | `Camera`, `FakeCamera`, `FrameHub`, `MjpegPreview`, `/stream.mjpg`, `/snapshot.jpg`, potem `Picamera2Camera` (main + lores) | dwa okna przeglądarki jednocześnie pokazują obraz; kamera działa bez widzów, JPEG jest kodowany tylko przy widzach |
+| 6 | Kamera | `Camera`, `FakeCamera`, `FrameHub`, `MjpegPreview`, `/stream.mjpg`, potem `Picamera2Camera` (main + lores) | dwa okna przeglądarki jednocześnie pokazują obraz; kamera działa bez widzów, JPEG jest kodowany tylko przy widzach |
 | 7 | Frontend | układ z §7, `ws.js`, `status.js`, `terminal.js`, `camera.js`, wersja mobilna | pełna obsługa w trybie `--sim` z PC |
 | 8 | Raspi i sprzęt | konfiguracja z §10, `SerialTransport`, unit systemd, test z prawdziwym STM | lista kontrolna niżej |
 | 9 | Tailscale | `tailscale serve`, zapis `actor` w zdarzeniach, ACL | strona działa z telefonu poza domem, w logu widać login |

@@ -1,7 +1,6 @@
-// Camera view: MJPEG stream with overlay, snapshot and fullscreen buttons.
+// Camera view: MJPEG stream with overlay; Fullscreen, Captures and Stats buttons.
 
 const STREAM_URL = "/stream.mjpg";
-const SNAPSHOT_URL = "/snapshot.jpg";
 const BACKOFF_S = [1, 2, 5, 10];
 
 function el(tag, className, text) {
@@ -13,17 +12,6 @@ function el(tag, className, text) {
 
 function setText(node, text) {
   if (node.textContent !== text) node.textContent = text;
-}
-
-function pad(n) {
-  return String(n).padStart(2, "0");
-}
-
-function snapshotName(d = new Date()) {
-  return (
-    `feeder-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}` +
-    `-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.jpg`
-  );
 }
 
 export class CameraView {
@@ -72,9 +60,6 @@ export class CameraView {
     this.frame.append(this.img, this.overlay);
 
     this.toolbar = el("div", "toolbar");
-    this.snapBtn = el("button", "btn", "Snapshot");
-    this.snapBtn.type = "button";
-    this.snapBtn.addEventListener("click", () => this._snapshot());
     this.fsBtn = el("button", "btn", "Fullscreen");
     this.fsBtn.type = "button";
     this.fsBtn.addEventListener("click", () => this._toggleFullscreen());
@@ -82,10 +67,6 @@ export class CameraView {
     this.galleryBtn.type = "button";
     this.galleryBtn.addEventListener("click", () => this._onGallery && this._onGallery("all"));
     this.galleryBtn.hidden = !this._onGallery;
-    this.birdsBtn = el("button", "btn", "Birds");
-    this.birdsBtn.type = "button";
-    this.birdsBtn.addEventListener("click", () => this._onGallery && this._onGallery("birds"));
-    this.birdsBtn.hidden = !this._onGallery;
     this.statsBtn = el("button", "btn", "Stats");
     this.statsBtn.type = "button";
     this.statsBtn.addEventListener("click", () => this._onStats && this._onStats());
@@ -93,7 +74,7 @@ export class CameraView {
     this.info = el("span", "info muted");
     this.msg = el("span", "msg lvl-error");
     this.msg.hidden = true;
-    this.toolbar.append(this.snapBtn, this.fsBtn, this.galleryBtn, this.birdsBtn, this.statsBtn, this.msg, this.info);
+    this.toolbar.append(this.fsBtn, this.galleryBtn, this.statsBtn, this.msg, this.info);
 
     this.root.append(this.frame, this.toolbar);
 
@@ -122,7 +103,6 @@ export class CameraView {
       setText(this.info, "");
     }
     const unavailable = cs && (cs.enabled === false || cs.running === false);
-    this.snapBtn.disabled = !!unavailable;
     this._renderOverlay();
     // Camera came back after being unavailable: try the stream now.
     if (!unavailable && this._failed && !this._retryTimer && !document.hidden) {
@@ -215,28 +195,6 @@ export class CameraView {
     this._errTimer = setTimeout(() => {
       this.msg.hidden = true;
     }, 4000);
-  }
-
-  async _snapshot() {
-    this.snapBtn.disabled = true;
-    try {
-      const resp = await fetch(`${SNAPSHOT_URL}?t=${Date.now()}`, { cache: "no-store" });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const blob = await resp.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = snapshotName();
-      document.body.append(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
-    } catch (err) {
-      this._flash(`Snapshot failed: ${err && err.message ? err.message : err}`);
-    } finally {
-      const cs = this._camState;
-      this.snapBtn.disabled = !!(cs && (cs.enabled === false || cs.running === false));
-    }
   }
 
   _fsElement() {

@@ -1,11 +1,11 @@
-"""Camera endpoints: /stream.mjpg (live preview) and /snapshot.jpg (full resolution)."""
+"""Camera endpoint: /stream.mjpg (live preview)."""
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import StreamingResponse
 
 from feeder.web.server import get_context
 
@@ -37,14 +37,3 @@ async def stream(request: Request) -> StreamingResponse:
         media_type=f"multipart/x-mixed-replace; boundary={BOUNDARY}",
         headers=NO_CACHE,
     )
-
-
-@router.get("/snapshot.jpg")
-async def snapshot(request: Request) -> Response:
-    preview = get_context(request).preview
-    if preview is None:
-        raise HTTPException(503, "camera is disabled")
-    jpeg = await preview.snapshot()
-    if jpeg is None:
-        raise HTTPException(503, "no camera frame yet")
-    return Response(jpeg, media_type="image/jpeg", headers=NO_CACHE)

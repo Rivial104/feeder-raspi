@@ -72,6 +72,8 @@ body.gallery-open { overflow: hidden; }
   container-type: size;
 }
 .gallery .gallery-photo { width: min(100cqw, 100cqh * var(--ar, 1.7778)); }
+.gallery .gallery-stage.has-boxes .gallery-photo { cursor: pointer; }
+.gallery .gallery-stage.no-boxes .gallery-box { display: none; }
 
 @media (min-width: 700px) {
   .gallery .gallery-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }

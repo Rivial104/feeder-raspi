@@ -198,6 +198,7 @@ export class Gallery {
     this._statsData = null;
     this._rows = [];
     this._labelMode = false;
+    this._hideBoxes = false; // viewer: boxes off to see the bird; kept until the viewer closes
     this._advanceTimer = 0;
     this._saveChain = Promise.resolve();
     this._closePicker = null;
@@ -288,10 +289,18 @@ export class Gallery {
     this.caption = el("span", "gallery-caption");
     this.progress = el("span", "gallery-progress");
     this.skipBtn = button("Skip", () => this._advance());
+    this.boxesBtn = button("Hide boxes", () => this._toggleBoxes());
+    this.boxesBtn.title = "Show or hide the boxes (B, or tap the photo)";
     this.download = el("a", "btn", "Download");
     const back = button("Back", () => this._closeViewer());
-    bar.append(back, this.prevBtn, this.nextBtn, this.skipBtn, this.caption, this.progress, this.download);
+    bar.append(
+      back, this.prevBtn, this.nextBtn, this.skipBtn, this.boxesBtn, this.caption, this.progress,
+      this.download,
+    );
     this.stage = el("div", "gallery-stage");
+    this.stage.addEventListener("click", (e) => {
+      if (!this.boxesBtn.hidden && e.target.closest(".gallery-photo")) this._toggleBoxes();
+    });
     this.panel = el("div", "gallery-panel");
     this.viewer.append(bar, this.stage, this.panel);
   }
@@ -585,8 +594,23 @@ export class Gallery {
   _renderPhoto() {
     const item = this._items[this._viewing];
     if (!item) return;
+    const marks = this._viewMarks(item);
     this.stage.textContent = "";
-    this.stage.append(photoFrame(item, item.url, "gallery-photo", this._viewMarks(item)).frame);
+    this.stage.append(photoFrame(item, item.url, "gallery-photo", marks).frame);
+    this.boxesBtn.hidden = marks.length === 0;
+    this.stage.classList.toggle("has-boxes", marks.length > 0);
+    this._paintBoxes();
+  }
+
+  _toggleBoxes() {
+    this._hideBoxes = !this._hideBoxes;
+    this._paintBoxes();
+  }
+
+  _paintBoxes() {
+    this.stage.classList.toggle("no-boxes", this._hideBoxes);
+    this.boxesBtn.textContent = this._hideBoxes ? "Show boxes" : "Hide boxes";
+    this.boxesBtn.setAttribute("aria-pressed", String(this._hideBoxes));
   }
 
   _renderPanel() {
@@ -923,6 +947,7 @@ export class Gallery {
     this._rows = [];
     this.status = null;
     this._viewing = -1;
+    this._hideBoxes = false;
     return true;
   }
 
@@ -943,6 +968,9 @@ export class Gallery {
     } else if (this._viewing >= 0 && !e.ctrlKey && !e.metaKey && !e.altKey
       && e.target.tagName !== "SELECT" && e.key === "s") {
       this._advance();
+    } else if (this._viewing >= 0 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "b"
+      && !this.boxesBtn.hidden) {
+      this._toggleBoxes();
     } else {
       return;
     }

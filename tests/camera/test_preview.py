@@ -1,4 +1,4 @@
-"""Tests for MjpegPreview: lazy encoding, viewers, rate cap, snapshots."""
+"""Tests for MjpegPreview: lazy encoding, viewers, rate cap."""
 
 from __future__ import annotations
 
@@ -148,18 +148,6 @@ async def test_works_as_hub_sink(preview: MjpegPreview) -> None:
                 break
         jpeg = await asyncio.wait_for(task, 1.0)
     assert jpeg.startswith(b"\xff\xd8")
-
-
-async def test_snapshot_none_before_first_frame(preview: MjpegPreview) -> None:
-    assert await preview.snapshot() is None
-
-
-async def test_snapshot_is_full_resolution(preview: MjpegPreview) -> None:
-    preview.offer(make_frame())
-    jpeg = await preview.snapshot()
-    assert jpeg is not None and jpeg.startswith(b"\xff\xd8")
-    assert simplejpeg.decode_jpeg(jpeg).shape[:2] == (MAIN[1], MAIN[0])
-    assert preview.encoded == 0  # snapshots do not touch the preview encoder
 
 
 async def test_stop_releases_waiting_subscriber() -> None:
