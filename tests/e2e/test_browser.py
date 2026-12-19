@@ -260,3 +260,73 @@ def test_species_labelling(browser, app_url):
         assert errors == []
     finally:
         context.close()
+
+
+def test_labelling_several_birds_one_by_one(browser, app_url):
+    context, page, errors = _open(browser, app_url, viewport={"width": 1400, "height": 900})
+
+    # The fake detector finds one bird: add a second one to every photo in the labelling queue.
+    def two_birds(route):
+        response = route.fetch()
+        data = response.json()
+        for capture in data["captures"]:
+            if any(d["label"] == "bird" for d in capture["detections"]):
+                capture["detections"].append(
+                    {"label": "bird", "score": 0.8, "box": [0.05, 0.05, 0.2, 0.3]}
+                )
+        route.fulfill(response=response, json=data)
+
+    page.route("**/api/captures?*filter=unlabeled*", two_birds)
+    try:
+        page.wait_for_selector('#conn[data-state="open"]', timeout=10_000)
+        page.wait_for_timeout(3000)  # fake camera motion -> captures -> fake "bird" tags
+        page.get_by_role("button", name="Captures").click()
+        page.wait_for_selector(".gallery", state="visible", timeout=5_000)
+        page.get_by_role("button", name="Label birds").click()
+        pickers = page.locator(".gallery .gallery-species")
+        pickers.nth(1).wait_for(state="visible", timeout=10_000)
+        capture = page.locator(".gallery-viewer-bar a.btn").get_attribute("download")
+
+        # Labelling zooms in on the first bird.
+        assert page.locator(".gallery-photo.cropped").is_visible()
+        assert page.get_by_role("button", name="Whole photo").is_visible()
+        assert page.locator(".gallery-row.active .gallery-swatch").inner_text() == "1"
+        first_crop = page.locator(".gallery-photo .gallery-canvas").get_attribute("style")
+        _shot(page, "labelling-zoom-1")
+
+        pickers.nth(0).fill("bogat")
+        page.locator(".gallery .gallery-option").first.wait_for(state="visible", timeout=5_000)
+        pickers.nth(0).press("Enter")
+        page.wait_for_function(
+            "document.querySelector('.gallery .gallery-save').textContent.includes('saved')",
+            timeout=5_000,
+        )
+        page.wait_for_timeout(800)  # longer than the auto-advance delay
+
+        # Still the same photo: bird 1 keeps its label, bird 2 is next and zoomed in on.
+        assert page.locator(".gallery-viewer-bar a.btn").get_attribute("download") == capture
+        assert "Bogatka" in pickers.nth(0).input_value()
+        assert page.locator(".gallery-row.active .gallery-swatch").inner_text() == "2"
+        assert page.locator(".gallery-photo .gallery-canvas").get_attribute("style") != first_crop
+        _shot(page, "labelling-zoom-2")
+
+        page.keyboard.press("z")  # whole photo and back
+        page.locator(".gallery-photo.cropped").wait_for(state="detached", timeout=2_000)
+        page.get_by_role("button", name="Zoom", exact=True).click()
+        page.locator(".gallery-photo.cropped").wait_for(state="visible", timeout=2_000)
+
+        pickers.nth(1).fill("zieba")
+        page.locator(".gallery .gallery-option").first.wait_for(state="visible", timeout=5_000)
+        pickers.nth(1).press("Enter")
+        page.wait_for_function(
+            f"(document.querySelector('.gallery-viewer-bar a.btn').download !== '{capture}')"
+            " || document.querySelector('.gallery-viewer').hidden",
+            timeout=5_000,
+        )
+        capture_id = int(capture.removeprefix("feeder-").removesuffix(".jpg"))
+        found = page.request.get(f"{app_url}/api/captures?limit=1&before={capture_id + 1}").json()
+        labels = next(c["labels"] for c in found["captures"] if c["id"] == capture_id)
+        assert sorted(lab["species"] for lab in labels) == ["fringilla_coelebs", "parus_major"]
+        assert errors == []
+    finally:
+        context.close()

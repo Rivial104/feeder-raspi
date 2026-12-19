@@ -799,6 +799,15 @@ Konfiguracja w sekcji `[capture]` (domyślnie włączona). Zebrane zdjęcia to z
 Własny klasyfikator gatunków potrzebuje zdjęć ptaków z tego karmnika z podpisanym gatunkiem.
 - **Galeria:** filtr **Unlabeled** i przycisk **Label birds** (tryb szybkiego oznaczania: zdjęcie
   po zdjęciu, automatyczne przejście dalej, klawisze 1–5 dla ostatnio używanych gatunków, `s` pomija).
+  Przy kilku ptakach na zdjęciu oznacza się je po kolei: po wybraniu gatunku dla jednego ptaka
+  jego etykieta zostaje (i jest od razu zapisana), aktywny staje się następny nieoznaczony, a do
+  kolejnego zdjęcia przechodzi się dopiero, gdy wszystkie mają gatunek. Aktywny ptak to ten z
+  podświetlonym wierszem; zmienia się go dotknięciem wiersza albo pola gatunku. W trybie oznaczania
+  podgląd jest przybliżony na aktywnego ptaka: ramka plus margines połowy jej szerokości i wysokości
+  z każdej strony (przy krawędzi wycinek jest przesuwany, nie zmniejszany); przycisk
+  **Zoom / Whole photo** albo klawisz `z` przełącza na całe zdjęcie i z powrotem.
+  Zdjęcie liczy się jako „do oznaczenia” (filtr Unlabeled, licznik „to label”), dopóki ma mniej
+  etykiet niż wykrytych ptaków.
   W podglądzie zdjęcia każdy wykryty ptak ma numer na ramce i pole wyszukiwania gatunku: wpisuje
   się fragment nazwy polskiej lub łacińskiej, bez względu na wielkość liter i polskie znaki
   („zieba” → Zięba, „parus” → Bogatka); przed wpisaniem podpowiadane są typowe ptaki karmnika.

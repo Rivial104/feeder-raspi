@@ -70,9 +70,11 @@ CREATE INDEX IF NOT EXISTS idx_labels_species ON labels (species);
 CREATE INDEX IF NOT EXISTS idx_labels_capture ON labels (capture_id);
 """
 
+# A bird photo still to label: fewer species labels than "bird" detections, so a photo with
+# two birds and one label is not done yet.
 _UNLABELED_BIRD = (
-    "EXISTS (SELECT 1 FROM detections d WHERE d.capture_id = captures.id AND d.label = 'bird')"
-    " AND NOT EXISTS (SELECT 1 FROM labels l WHERE l.capture_id = captures.id)"
+    "(SELECT COUNT(*) FROM detections d WHERE d.capture_id = captures.id AND d.label = 'bird')"
+    " > (SELECT COUNT(*) FROM labels l WHERE l.capture_id = captures.id)"
 )
 
 _COLUMNS = "id, ts, event_id, path, thumb_path, score, bbox, width, height, bytes, analyzed"

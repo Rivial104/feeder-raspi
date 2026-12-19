@@ -578,6 +578,27 @@ def test_recent_unlabeled_and_summary(store: CaptureStore) -> None:
     ]
 
 
+def test_partly_labelled_photo_is_still_unlabeled(store: CaptureStore) -> None:
+    cap = _add(store)
+    store.set_detections(
+        cap.id,
+        [Det("bird", 14, 0.9, (0.1, 0.1, 0.3, 0.3)), Det("bird", 14, 0.8, (0.6, 0.6, 0.9, 0.9))],
+    )
+    store.set_labels(cap.id, [{"box": [0.1, 0.1, 0.3, 0.3], "species": "parus_major"}], "x")
+    assert [x.id for x in store.recent(10, unlabeled=True)] == [cap.id]
+    assert store.label_summary()["unlabeled_birds"] == 1
+    store.set_labels(
+        cap.id,
+        [
+            {"box": [0.1, 0.1, 0.3, 0.3], "species": "parus_major"},
+            {"box": [0.6, 0.6, 0.9, 0.9], "species": "cyanistes_caeruleus"},
+        ],
+        "x",
+    )
+    assert store.recent(10, unlabeled=True) == []
+    assert store.label_summary()["unlabeled_birds"] == 0
+
+
 def test_retention_keeps_labelled(tmp_path: Path) -> None:
     s = CaptureStore(tmp_path, max_bytes=10_000)
     s.open()

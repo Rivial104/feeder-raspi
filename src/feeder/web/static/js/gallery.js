@@ -156,19 +156,45 @@ function saveRecent(list) {
   }
 }
 
-// Photo inside an exactly-sized box (aspect ratio of the capture) plus overlay marks.
-// mark: { box, cls, tag, num, color }
-function photoFrame(item, src, className, marks) {
-  const frame = el("span", `gallery-frame ${className}`);
-  const ratio = (item.width || 16) / (item.height || 9);
+// Zoom on a bird: the box plus half its width/height of margin on every side, shifted (not
+// shrunk) to stay inside the photo.
+const ZOOM_MARGIN = 0.5;
+const MIN_ZOOM = 0.05; // smallest crop side, as a fraction of the photo
+
+function zoomCrop(box) {
+  const span = (a, b) => {
+    const size = Math.min(1, Math.max(MIN_ZOOM, (b - a) * (1 + 2 * ZOOM_MARGIN)));
+    const lo = Math.min(Math.max((a + b) / 2 - size / 2, 0), 1 - size);
+    return [lo, lo + size];
+  };
+  const [x0, x1] = span(box[0], box[2]);
+  const [y0, y1] = span(box[1], box[3]);
+  return [x0, y0, x1, y1];
+}
+
+// Photo inside an exactly-sized box (aspect ratio of the capture, or of crop) plus overlay marks.
+// mark: { box, cls, tag, num, color, active }
+// crop: [x0, y0, x1, y1] (0..1): only that part of the photo, scaled up to fill the frame.
+function photoFrame(item, src, className, marks, crop = null) {
+  const frame = el("span", `gallery-frame ${className}${crop ? " cropped" : ""}`);
+  const [cx0, cy0, cx1, cy1] = crop || [0, 0, 1, 1];
+  const cw = cx1 - cx0;
+  const ch = cy1 - cy0;
+  const ratio = ((item.width || 16) * cw) / ((item.height || 9) * ch);
   frame.style.aspectRatio = String(ratio);
   frame.style.setProperty("--ar", String(ratio));
+  const canvas = el("span", "gallery-canvas");
+  canvas.style.left = `${(-cx0 / cw) * 100}%`;
+  canvas.style.top = `${(-cy0 / ch) * 100}%`;
+  canvas.style.width = `${100 / cw}%`;
+  canvas.style.height = `${100 / ch}%`;
   const img = el("img", "gallery-img");
   img.src = src;
-  frame.append(img);
+  canvas.append(img);
+  frame.append(canvas);
   for (const m of marks) {
     const [x0, y0, x1, y1] = m.box;
-    const box = el("span", `gallery-box ${m.cls}`);
+    const box = el("span", `gallery-box ${m.cls}${m.active ? " active" : ""}`);
     box.style.left = `${x0 * 100}%`;
     box.style.top = `${y0 * 100}%`;
     box.style.width = `${(x1 - x0) * 100}%`;
@@ -176,7 +202,7 @@ function photoFrame(item, src, className, marks) {
     if (m.color) box.style.setProperty("--c", m.color);
     if (m.num) box.append(el("span", "gallery-num", String(m.num)));
     if (m.tag) box.append(el("span", "gallery-tag", m.tag));
-    frame.append(box);
+    canvas.append(box);
   }
   return { frame, img };
 }
@@ -199,6 +225,9 @@ export class Gallery {
     this._rows = [];
     this._labelMode = false;
     this._hideBoxes = false; // viewer: boxes off to see the bird; kept until the viewer closes
+    this._zoom = null; // viewer: zoom on the active bird; null = default (on while labelling)
+    this._active = 0; // viewer: index of the bird row being labelled
+    this._rowEls = [];
     this._advanceTimer = 0;
     this._saveChain = Promise.resolve();
     this._closePicker = null;
@@ -291,10 +320,12 @@ export class Gallery {
     this.skipBtn = button("Skip", () => this._advance());
     this.boxesBtn = button("Hide boxes", () => this._toggleBoxes());
     this.boxesBtn.title = "Show or hide the boxes (B, or tap the photo)";
+    this.zoomBtn = button("Zoom", () => this._toggleZoom());
+    this.zoomBtn.title = "Zoom in on the bird being labelled, or show the whole photo (Z)";
     this.download = el("a", "btn", "Download");
     const back = button("Back", () => this._closeViewer());
     bar.append(
-      back, this.prevBtn, this.nextBtn, this.skipBtn, this.boxesBtn, this.caption, this.progress,
+      back, this.prevBtn, this.nextBtn, this.skipBtn, this.zoomBtn, this.boxesBtn, this.caption, this.progress,
       this.download,
     );
     this.stage = el("div", "gallery-stage");
@@ -581,6 +612,7 @@ export class Gallery {
       marks.push({
         box: row.box,
         cls: "det-bird",
+        active: this._rows.length > 1 && i === this._active,
         num: i + 1,
         color: ROW_COLORS[i % ROW_COLORS.length],
         tag: row.species
@@ -595,11 +627,49 @@ export class Gallery {
     const item = this._items[this._viewing];
     if (!item) return;
     const marks = this._viewMarks(item);
+    const row = this._zoomOn() ? this._rows[this._active] : null;
+    const crop = row ? zoomCrop(row.box) : null;
     this.stage.textContent = "";
-    this.stage.append(photoFrame(item, item.url, "gallery-photo", marks).frame);
+    this.stage.append(photoFrame(item, item.url, "gallery-photo", marks, crop).frame);
+    this.zoomBtn.hidden = this._rows.length === 0;
+    this.zoomBtn.textContent = crop ? "Whole photo" : "Zoom";
+    this.zoomBtn.setAttribute("aria-pressed", String(!!crop));
     this.boxesBtn.hidden = marks.length === 0;
     this.stage.classList.toggle("has-boxes", marks.length > 0);
     this._paintBoxes();
+  }
+
+  _zoomOn() {
+    if (!this._rows.length) return false;
+    return this._zoom === null ? this._labelMode : this._zoom;
+  }
+
+  _toggleZoom() {
+    this._zoom = !this._zoomOn();
+    this._renderPhoto();
+  }
+
+  // Makes bird row i the one being labelled (zoom, highlighted box and row).
+  _select(i) {
+    if (i === this._active || !this._rows[i]) return;
+    this._active = i;
+    this._paintActive();
+    this._renderPhoto();
+  }
+
+  _paintActive() {
+    const many = this._rows.length > 1;
+    this._rowEls.forEach((wrap, i) => wrap.classList.toggle("active", many && i === this._active));
+  }
+
+  // Next bird without a species after row i (wrapping), or i when every bird has one.
+  _nextUnlabeled(i) {
+    const n = this._rows.length;
+    for (let k = 1; k < n; k++) {
+      const j = (i + k) % n;
+      if (!this._rows[j].species) return j;
+    }
+    return i;
   }
 
   _toggleBoxes() {
@@ -617,13 +687,17 @@ export class Gallery {
     if (this._closePicker) this._closePicker();
     this.panel.textContent = "";
     this.panel.hidden = this._rows.length === 0;
-    this._rows.forEach((row, i) => this.panel.append(this._buildRow(row, i)));
+    this._rowEls = this._rows.map((row, i) => this._buildRow(row, i));
+    this.panel.append(...this._rowEls);
+    this._paintActive();
     this.status = el("div", "gallery-save muted");
     this.panel.append(this.status);
   }
 
   _buildRow(row, i) {
     const wrap = el("div", "gallery-row");
+    // pointerdown, not click: a quick pick then labels this row and moves on from it
+    wrap.addEventListener("pointerdown", () => this._select(i));
     const head = el("div", "gallery-row-head");
     const swatch = el("span", "gallery-swatch", String(i + 1));
     swatch.style.background = ROW_COLORS[i % ROW_COLORS.length];
@@ -775,6 +849,7 @@ export class Gallery {
     const self = this;
 
     input.addEventListener("focus", () => {
+      self._select(i);
       open();
       input.select();
     });
@@ -814,10 +889,15 @@ export class Gallery {
     return input;
   }
 
+  // Labels one bird; the next bird without a species becomes the active one (the photo moves on
+  // only once every bird has one, see _save).
   _setSpecies(row, species) {
     row.species = species;
     if (row.input) row.input.value = this._speciesDisplay(species);
     this._remember(species);
+    const i = this._rows.indexOf(row);
+    if (i === this._active) this._active = this._nextUnlabeled(i);
+    this._paintActive();
     this._renderPhoto();
     this._save();
   }
@@ -913,6 +993,7 @@ export class Gallery {
     clearTimeout(this._advanceTimer);
     this._viewing = index;
     this._rows = buildRows(item);
+    this._active = Math.max(0, this._rows.findIndex((r) => !r.species));
     this._renderPhoto();
     this._renderPanel();
     this._showInfo("");
@@ -948,6 +1029,9 @@ export class Gallery {
     this.status = null;
     this._viewing = -1;
     this._hideBoxes = false;
+    this._zoom = null;
+    this._active = 0;
+    this._rowEls = [];
     return true;
   }
 
@@ -963,7 +1047,8 @@ export class Gallery {
     } else if (this._viewing >= 0 && !e.ctrlKey && !e.metaKey && !e.altKey
       && e.target.tagName !== "SELECT" && /^[1-5]$/.test(e.key)) {
       const id = this._quickPicks()[Number(e.key) - 1];
-      const row = this._rows.find((r) => !r.species);
+      const current = this._rows[this._active];
+      const row = current && !current.species ? current : this._rows.find((r) => !r.species);
       if (id && row) this._setSpecies(row, id);
     } else if (this._viewing >= 0 && !e.ctrlKey && !e.metaKey && !e.altKey
       && e.target.tagName !== "SELECT" && e.key === "s") {
@@ -971,6 +1056,9 @@ export class Gallery {
     } else if (this._viewing >= 0 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "b"
       && !this.boxesBtn.hidden) {
       this._toggleBoxes();
+    } else if (this._viewing >= 0 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "z"
+      && !this.zoomBtn.hidden) {
+      this._toggleZoom();
     } else {
       return;
     }
