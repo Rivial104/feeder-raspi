@@ -42,11 +42,11 @@ function shortDay(iso) {
 function dayTip(row) {
   const d = parseDate(row.date);
   const when = `${WD3[d.getDay()]} ${pad(d.getDate())}.${pad(d.getMonth() + 1)}`;
-  return `${when} — ${plural(row.visits, "visit")} · ${plural(row.photos, "photo")}`;
+  return `${when} | ${plural(row.visits, "visit")} | ${plural(row.photos, "photo")}`;
 }
 
 function hourTip(row) {
-  return `${pad(row.hour)}:00–${pad(row.hour)}:59 — ${plural(row.visits, "visit")}`;
+  return `${pad(row.hour)}:00-${pad(row.hour)}:59 | ${plural(row.visits, "visit")}`;
 }
 
 // Clean integer step so that the top tick >= max with at most 3 intervals (min 2).
@@ -200,7 +200,7 @@ export class Stats {
         el(
           "div",
           "stats-empty muted",
-          "No bird visits yet. Photos with birds appear after the detector tags them.",
+          "no bird visits yet, photos with birds show up once the detector tags them",
         ),
       );
     } else if (this._table) {
@@ -252,7 +252,7 @@ export class Stats {
 
   _tiles(d) {
     const tiles = el("div", "stats-tiles");
-    const busiest = d.busiest_hour == null ? "—" : `${pad(d.busiest_hour)}:00`;
+    const busiest = d.busiest_hour == null ? "--" : `${pad(d.busiest_hour)}:00`;
     const items = [
       [String(d.total_visits), `visits in ${d.days} days`],
       [String(d.today), "today"],

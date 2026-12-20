@@ -54,9 +54,9 @@ async def test_output(rig, store):
     out = await run(rig, store)
     lines = [x.text for x in out.lines]
     assert lines[0] == "labeled photos 3, birds still unlabeled 1"
-    assert lines[1].startswith("Bogatka · Parus major") and lines[1].endswith("    2")
-    assert lines[2].startswith("Sójka · Garrulus glandarius")
-    assert lines[3].startswith("To nie ptak ") and "·" not in lines[3]
+    assert lines[1].startswith("Bogatka (Parus major)") and lines[1].endswith("    2")
+    assert lines[2].startswith("Sójka (Garrulus glandarius)")
+    assert lines[3].startswith("To nie ptak ") and "(" not in lines[3]
     assert "/api/dataset.zip" in lines[-1]
     assert any(s.style is Style.CMD for s in out.lines[-1].spans)
     json.dumps(out.to_dict())

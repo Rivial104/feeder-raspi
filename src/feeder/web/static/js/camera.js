@@ -93,12 +93,12 @@ export class CameraView {
       const parts = [];
       if (typeof cs.fps === "number") parts.push(`${Math.round(cs.fps)} fps`);
       if (Array.isArray(cs.lores_size) && cs.lores_size.length === 2) {
-        parts.push(`${cs.lores_size[0]}×${cs.lores_size[1]}`);
+        parts.push(`${cs.lores_size[0]}x${cs.lores_size[1]}`);
       }
       if (typeof cs.viewers === "number") {
         parts.push(`${cs.viewers} ${cs.viewers === 1 ? "viewer" : "viewers"}`);
       }
-      setText(this.info, parts.join(" · "));
+      setText(this.info, parts.join(" | "));
     } else {
       setText(this.info, "");
     }

@@ -273,7 +273,7 @@ export class StatusPanel {
       if (link.timeouts) counters.push(`timeouts ${link.timeouts}`);
       if (link.crc_errors) counters.push(`CRC errors ${link.crc_errors}`);
     }
-    setText(this.counters, counters.join(" · "));
+    setText(this.counters, counters.join(" | "));
     this.counters.hidden = counters.length === 0;
   }
 

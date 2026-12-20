@@ -32,7 +32,7 @@ def test_breeding_list_is_complete_enough():
 def test_polish_names_and_display():
     assert SPECIES_BY_ID["parus_major"].name == "Bogatka"
     assert SPECIES_BY_ID["fringilla_coelebs"].name == "Zięba"
-    assert display_name("parus_major") == "Bogatka · Parus major"
+    assert display_name("parus_major") == "Bogatka (Parus major)"
     assert display_name("other_bird") == "Inny ptak"
     assert display_name("dodo") == "dodo"
     assert SPECIES_BY_ID["parus_major"].to_dict() == {

@@ -62,7 +62,7 @@ function norm(text) {
 }
 
 function speciesText(sp) {
-  return sp.latin ? `${sp.name} · ${sp.latin}` : sp.name;
+  return sp.latin ? `${sp.name} (${sp.latin})` : sp.name;
 }
 
 // Matching species for a query, best first; empty query: common ones, then the two catch-alls.
@@ -349,13 +349,13 @@ export class Gallery {
     this.speciesChart.textContent = "";
     this.speciesSelect.textContent = "";
     if (rows === null) {
-      this.speciesSummary.textContent = "Loading…";
+      this.speciesSummary.textContent = "loading";
       return;
     }
     const total = this._labelStats.labeled_captures || 0;
     this.speciesSummary.textContent = rows.length
-      ? `${rows.length} species · ${plural(total, "labelled photo")}`
-      : "No labelled birds yet. Use “Label birds” to name the species on photos.";
+      ? `${rows.length} species | ${plural(total, "labeled photo")}`
+      : "no labeled birds yet, use <Label birds> to tag species on photos";
     const max = rows.reduce((m, r) => Math.max(m, r.photos), 0) || 1;
     for (const r of rows) {
       const sp = this._speciesById.get(r.id);
@@ -363,10 +363,10 @@ export class Gallery {
       item.setAttribute("role", "listitem");
       item.setAttribute("aria-pressed", String(r.id === this._speciesSel));
       item.classList.toggle("active", r.id === this._speciesSel);
-      item.title = `${this._speciesDisplay(r.id)} — ${plural(r.photos, "photo")}`
-        + (r.birds !== r.photos ? ` · ${plural(r.birds, "bird")}` : "");
+      item.title = `${this._speciesDisplay(r.id)} | ${plural(r.photos, "photo")}`
+        + (r.birds !== r.photos ? ` | ${plural(r.birds, "bird")}` : "");
       const name = el("span", "gallery-sp-name", sp ? sp.name : r.id);
-      if (sp && sp.latin) name.append(el("span", "gallery-latin muted", ` · ${sp.latin}`));
+      if (sp && sp.latin) name.append(el("span", "gallery-latin muted", ` (${sp.latin})`));
       const track = el("span", "gallery-sp-track");
       const bar = el("span", "gallery-sp-bar");
       bar.style.width = `${(r.photos / max) * 100}%`;
@@ -374,7 +374,7 @@ export class Gallery {
       item.append(name, track, el("span", "gallery-sp-count", String(r.photos)));
       this.speciesChart.append(item);
     }
-    const none = el("option", "", rows.length ? "Choose a species…" : "No species yet");
+    const none = el("option", "", rows.length ? "<select species>" : "<no species yet>");
     none.value = "";
     this.speciesSelect.append(none);
     const ids = new Set(rows.map((r) => r.id));
@@ -445,8 +445,8 @@ export class Gallery {
     this.root.setAttribute("aria-label", this.title.textContent);
     if (this._filter === "species") {
       this.empty.textContent = this._speciesSel
-        ? `No photos of ${this._speciesName(this._speciesSel)}`
-        : "Choose a species to see its photos";
+        ? `no photos of <${this._speciesName(this._speciesSel)}>`
+        : "select a species to list its photos";
     } else {
       this.empty.textContent = this._filter === "unlabeled"
         ? "No birds to label"
@@ -538,13 +538,13 @@ export class Gallery {
     const data = this._statsData;
     if (!data) return;
     const s = data.stats;
-    let text = `${s.count} photos · ${s.today} today · ${formatSize(s.bytes)} of ${formatSize(s.max_bytes)}`;
+    let text = `${s.count} photos | ${s.today} today | ${formatSize(s.bytes)} / ${formatSize(s.max_bytes)}`;
     const birds = s.labels && s.labels.bird;
-    if (birds) text += ` · ${birds} with birds`;
+    if (birds) text += ` | ${birds} with birds`;
     if (this._labelStats) {
-      text += ` · ${this._labelStats.labeled_captures} labeled · ${this._labelStats.unlabeled_birds} to label`;
+      text += ` | ${this._labelStats.labeled_captures} labeled | ${this._labelStats.unlabeled_birds} to label`;
     }
-    if (s.pending > 0) text += ` · tagging ${s.pending}…`;
+    if (s.pending > 0) text += ` | tagging ${s.pending}`;
     this.stats.textContent = text;
   }
 
@@ -624,8 +624,8 @@ export class Gallery {
     img.decoding = "async";
     img.alt = `Capture at ${clock(item.time)}`;
     cell.append(frame, el("span", "gallery-time", clock(item.time)));
-    if (!item.analyzed) cell.append(el("span", "gallery-pending", "…"));
-    if ((item.labels || []).length) cell.append(el("span", "gallery-check", "✓"));
+    if (!item.analyzed) cell.append(el("span", "gallery-pending", "pending"));
+    if ((item.labels || []).length) cell.append(el("span", "gallery-check", "labeled"));
   }
 
   _refreshTiles() {
@@ -839,7 +839,7 @@ export class Gallery {
   _buildPicker(row, i) {
     const input = el("input", "gallery-species");
     input.type = "text";
-    input.placeholder = "Szukaj gatunku… (np. bogatka, parus)";
+    input.placeholder = "search species (bogatka, parus)";
     input.setAttribute("aria-label", `Species of bird ${i + 1}`);
     input.setAttribute("role", "combobox");
     input.setAttribute("aria-autocomplete", "list");
@@ -899,8 +899,9 @@ export class Gallery {
         appendHighlighted(o, sp.name, query);
         if (sp.latin) {
           const lat = el("span", "gallery-latin muted");
-          lat.append(document.createTextNode(" · "));
+          lat.append(document.createTextNode(" ("));
           appendHighlighted(lat, sp.latin, query);
+          lat.append(document.createTextNode(")"));
           o.append(lat);
         }
         o.addEventListener("pointerdown", (e) => e.preventDefault()); // keep input focus
@@ -1015,7 +1016,7 @@ export class Gallery {
     if (!item) return;
     const rows = this._rows;
     const labels = rows.filter((r) => r.species).map((r) => ({ box: r.box, species: r.species }));
-    this._setStatus("saving…", false);
+    this._setStatus("saving", false);
     this._saveChain = this._saveChain.then(async () => {
       try {
         const resp = await fetch(`${API_URL}/${item.id}/labels`, {
@@ -1037,7 +1038,7 @@ export class Gallery {
         item.labels = updated.labels || [];
         const cell = this._cells.get(item.id);
         if (cell) this._fillCell(cell, item);
-        if (this._rows === rows) this._setStatus("saved ✓", false);
+        if (this._rows === rows) this._setStatus("saved", false);
         this._refreshLabelStats();
         if (this._labelMode && this._rows === rows && rowsDone(rows)) this._scheduleAdvance(rows);
       } catch (err) {
@@ -1106,7 +1107,7 @@ export class Gallery {
     this._renderPanel();
     this._showInfo("");
     this.caption.textContent =
-      `${dayLabel(item.time)} ${clock(item.time)} · event ${item.event_id} · score ${item.score}`;
+      `${dayLabel(item.time)} ${clock(item.time)} | event ${item.event_id} | score ${item.score}`;
     this.download.href = item.url;
     this.download.download = `feeder-${item.id}.jpg`;
     this.prevBtn.disabled = index <= 0;

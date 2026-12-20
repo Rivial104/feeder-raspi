@@ -617,7 +617,7 @@ Kamera zajmuje środek i większość ekranu. Panel statusu jest po prawej, term
 │                                                       │ SENSORS [mm]         │
 │                                                       │ 1 ▇▇▇▇▇▁▁   142      │
 │                                                       │ 2 ▇▇▇▁▁▁▁    87      │
-│  [⛶ fullscreen] [captures] [stats]     15 fps · 360p   │ ...                  │
+│  [⛶ fullscreen] [captures] [stats]     15 fps | 360p   │ ...                  │
 │                                                       │ [ FEED ]  [ STOP ]   │
 ├───────────────────────────────────────────────────────┴──────────────────────┤
 │ TERMINAL                                                         [ ▾ hide ]  │

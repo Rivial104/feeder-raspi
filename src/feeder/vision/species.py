@@ -323,8 +323,8 @@ def is_known(species_id: str) -> bool:
 
 
 def display_name(species_id: str) -> str:
-    """ "Bogatka · Parus major" (or the id itself when unknown)."""
+    """ "Bogatka (Parus major)" (or the id itself when unknown)."""
     s = SPECIES_BY_ID.get(species_id)
     if s is None:
         return species_id
-    return f"{s.name} · {s.latin}" if s.latin else s.name
+    return f"{s.name} ({s.latin})" if s.latin else s.name

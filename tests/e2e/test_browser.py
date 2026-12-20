@@ -243,7 +243,7 @@ def test_species_labelling(browser, app_url):
         picker.fill("bogat")
         page.locator(".gallery .gallery-option").first.wait_for(state="visible", timeout=5_000)
         assert (
-            "Bogatka · Parus major" in page.locator(".gallery .gallery-option").first.inner_text()
+            "Bogatka (Parus major)" in page.locator(".gallery .gallery-option").first.inner_text()
         )
         picker.press("Enter")
         page.wait_for_function(
@@ -285,7 +285,7 @@ def test_species_tab(browser, app_url):
         row.wait_for(state="visible", timeout=5_000)
         assert row.locator(".gallery-sp-count").inner_text() == str(expected["sitta_europaea"])
         assert page.locator(".gallery-sp-row").count() == len(expected)
-        assert "Choose a species" in page.locator(".gallery-empty").inner_text()
+        assert "select a species" in page.locator(".gallery-empty").inner_text()
 
         page.locator(".gallery-sp-select").select_option("sitta_europaea")
         page.wait_for_selector(".gallery-cell", timeout=5_000)

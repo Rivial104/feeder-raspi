@@ -173,7 +173,7 @@ class CapturesCommand(ConsoleCommand):
         labels: dict[str, int] = store.get("labels") or {}
         if labels:
             ranked = sorted(labels.items(), key=lambda kv: (-kv[1], kv[0]))
-            out.info(_row("seen", " · ".join(f"{name} {n}" for name, n in ranked)))
+            out.info(_row("seen", " | ".join(f"{name} {n}" for name, n in ranked)))
 
     def _birds(self, service: Any, out: ConsoleOutput, count: int) -> ConsoleOutput:
         found = service.store.recent(count, label="bird")

@@ -49,9 +49,9 @@ function renderHeader(state) {
   const pi = state.clock?.raspi ?? "--:--:--";
   const ntp = state.clock?.ntp_synchronized;
   clocks.textContent = "";
-  clocks.append(`STM ${stm} · Pi ${pi} · `);
+  clocks.append(`STM ${stm} | Pi ${pi} | `);
   const ntpEl = document.createElement("span");
-  ntpEl.textContent = ntp ? "NTP ✓" : "NTP ✗";
+  ntpEl.textContent = ntp ? "NTP ok" : "NTP no sync";
   if (!ntp) ntpEl.className = "warn";
   clocks.append(ntpEl);
 }

@@ -136,7 +136,7 @@ async def test_detector_ready_and_seen(rig, service):
     tag(service, {7: [("bird", 0.9)], 6: [("bird", 0.8)], 5: [("cat", 0.7)], 4: [("bird", 0.6)]})
     out = await console_for(rig, service).execute("captures", "t")
     assert "ready, 12 tagged, 45.5 ms avg, queue 2" in out.text
-    assert "bird 3 · cat 1" in out.text
+    assert "bird 3 | cat 1" in out.text
 
 
 async def test_detector_error_warns(rig, service):
