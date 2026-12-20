@@ -387,8 +387,32 @@ def test_filter_unlabeled_and_summary(pclient):
     assert pclient.get("/api/labels").json() == {
         "labeled_captures": 1,
         "per_species": {"garrulus_glandarius": 1},
+        "photos_per_species": {"garrulus_glandarius": 1},
         "unlabeled_birds": 2,
     }
+
+
+def test_filter_species(pclient):
+    jay = {"box": BOX, "species": "garrulus_glandarius"}
+    tit = {"box": BOX, "species": "parus_major"}
+    pclient.put("/api/captures/1/labels", json={"labels": [jay]})
+    pclient.put("/api/captures/2/labels", json={"labels": [tit, jay]})
+    pclient.put("/api/captures/3/labels", json={"labels": [tit]})
+    data = pclient.get("/api/captures?species=garrulus_glandarius").json()
+    assert [c["id"] for c in data["captures"]] == [2, 1]
+    assert data["species"] == "garrulus_glandarius"
+    page = pclient.get("/api/captures?species=parus_major&limit=1&before=3").json()
+    assert [c["id"] for c in page["captures"]] == [2]
+    assert pclient.get("/api/captures?species=erithacus_rubecula").json()["captures"] == []
+    assert pclient.get("/api/labels").json()["photos_per_species"] == {
+        "garrulus_glandarius": 2,
+        "parus_major": 2,
+    }
+
+
+@pytest.mark.parametrize("value", ["dodo", "Parus_major", "a%2Fb", ""])
+def test_filter_species_invalid(pclient, value):
+    assert pclient.get(f"/api/captures?species={value}").status_code == 422
 
 
 def test_dataset_zip(pclient, photo_service):

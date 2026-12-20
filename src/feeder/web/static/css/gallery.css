@@ -136,3 +136,40 @@ body.gallery-open { overflow: hidden; }
 @media (max-width: 699px) {
   .gallery .gallery-stage { max-height: 55vh; }
 }
+
+/* species tab: photos per species (list with bars) and species picker */
+.gallery .gallery-sp { max-width: 900px; margin: 0 auto 12px; }
+.gallery .gallery-sp-summary { padding: 4px 0 8px; font-size: 12px; }
+.gallery .gallery-sp-chart { display: flex; flex-direction: column; gap: 2px; }
+.gallery .gallery-sp-row {
+  display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 3.5em; align-items: center; gap: 8px;
+  min-height: 32px; padding: 2px 6px; font: inherit; font-size: 13px; text-align: left; color: var(--text);
+  background: transparent; border: 1px solid transparent; border-radius: var(--radius); cursor: pointer;
+}
+.gallery .gallery-sp-row:hover, .gallery .gallery-sp-row:focus-visible { background: var(--panel); }
+.gallery .gallery-sp-row.active { border-color: var(--accent); background: var(--panel); }
+.gallery .gallery-sp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gallery .gallery-sp-name .gallery-latin { font-size: 12px; }
+.gallery .gallery-sp-track { position: relative; height: 12px; }
+.gallery .gallery-sp-bar {
+  position: absolute; left: 0; top: 0; bottom: 0; min-width: 2px;
+  background: var(--ok); border-radius: 0 4px 4px 0; opacity: .85;
+}
+.gallery .gallery-sp-row.active .gallery-sp-bar { background: var(--accent); opacity: 1; }
+.gallery .gallery-sp-count { font-family: var(--font-mono); text-align: right; }
+.gallery .gallery-sp-pick {
+  display: flex; align-items: center; gap: 8px; margin-top: 12px; padding-top: 12px;
+  border-top: 1px solid var(--border); font-size: 13px; color: var(--muted);
+}
+.gallery .gallery-sp-select {
+  flex: 1 1 auto; max-width: 420px; min-height: 40px; padding: 0 8px; font: inherit; font-size: 15px;
+  background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.gallery .gallery-sp-select:focus { border-color: var(--accent); outline: none; }
+.gallery .gallery-header { row-gap: 6px; }
+.gallery .gallery-tabs { flex-wrap: wrap; }
+
+@media (max-width: 699px) {
+  .gallery .gallery-sp-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 3em; }
+  .gallery .gallery-sp-name .gallery-latin { display: none; }
+}

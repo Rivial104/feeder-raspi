@@ -568,8 +568,13 @@ def test_recent_unlabeled_and_summary(store: CaptureStore) -> None:
     assert store.label_summary() == {
         "labeled_captures": 2,
         "per_species": {"garrulus_glandarius": 2, "erithacus_rubecula": 1},
+        "photos_per_species": {"erithacus_rubecula": 1, "garrulus_glandarius": 1},
         "unlabeled_birds": 1,
     }
+    assert [x.id for x in store.recent(10, species="garrulus_glandarius")] == [b.id]
+    assert [x.id for x in store.recent(10, species="erithacus_rubecula")] == [a.id]
+    assert store.recent(10, before_id=a.id, species="erithacus_rubecula") == []
+    assert store.recent(10, species="parus_major") == []
     rows = store.dataset_rows()
     assert [(cap.id, lb.species) for cap, lb in rows] == [
         (a.id, "erithacus_rubecula"),

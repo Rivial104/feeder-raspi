@@ -56,9 +56,14 @@ async def list_captures(
     limit: Annotated[int, Query(ge=1, le=200)] = 30,
     before: Annotated[int | None, Query(ge=1)] = None,
     filter: Annotated[str, Query(pattern=r"^[a-z ]{1,40}$")] = "all",  # noqa: A002
+    species: Annotated[str | None, Query(pattern=r"^[a-z_]{1,60}$")] = None,
 ) -> dict[str, Any]:
     captures = _service(request)
-    if filter == "all":
+    if species is not None:
+        if not is_known(species):
+            raise HTTPException(422, "unknown species")
+        items = captures.store.recent(limit, before, species=species)
+    elif filter == "all":
         items = captures.store.recent(limit, before)
     elif filter == "unlabeled":
         items = captures.store.recent(limit, before, unlabeled=True)
@@ -72,6 +77,7 @@ async def list_captures(
         "stats": captures.store.stats(),
         "paused": captures.paused,
         "filter": filter,
+        "species": species,
         "detector": captures.stats().get("detector", {"enabled": False}),
     }
 

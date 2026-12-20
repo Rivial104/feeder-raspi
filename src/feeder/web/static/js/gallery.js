@@ -41,6 +41,7 @@ const FILTERS = [
   ["animals", "Animals"],
   ["birds", "Birds"],
   ["unlabeled", "Unlabeled"],
+  ["species", "Species"],
 ];
 
 const ANIMALS = new Set([
@@ -103,6 +104,10 @@ function appendHighlighted(node, text, query) {
     el("b", "", text.slice(at, at + q.length)),
     document.createTextNode(text.slice(at + q.length)),
   );
+}
+
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
 function labelClass(label) {
@@ -218,6 +223,7 @@ export class Gallery {
     this._done = false;
     this._paused = false;
     this._filter = "all";
+    this._speciesSel = ""; // species tab: the species whose photos are shown
     this._species = [];
     this._speciesById = new Map();
     this._labelStats = null;
@@ -301,12 +307,96 @@ export class Gallery {
     this.empty.hidden = true;
     this.moreBtn = button("Load more", () => this._loadMore());
     this.moreBtn.hidden = true;
+    this._buildSpeciesView();
     const body = el("div", "gallery-body");
-    body.append(this.msg, this.info, this.grid, this.empty, this.moreBtn);
+    body.append(this.msg, this.info, this.speciesView, this.grid, this.empty, this.moreBtn);
 
     this._buildViewer();
     this.root.append(header, body, this.viewer);
     document.body.append(this.root);
+  }
+
+  // Species tab: photo count per labelled species (list with bars), then a species picker whose
+  // photos fill the grid below.
+  _buildSpeciesView() {
+    this.speciesView = el("section", "gallery-sp");
+    this.speciesView.hidden = true;
+    this.speciesSummary = el("div", "gallery-sp-summary muted");
+    this.speciesChart = el("div", "gallery-sp-chart");
+    this.speciesChart.setAttribute("role", "list");
+    this.speciesChart.setAttribute("aria-label", "Photos per species");
+    const pick = el("label", "gallery-sp-pick");
+    pick.append(el("span", "", "Species"));
+    this.speciesSelect = el("select", "gallery-sp-select");
+    this.speciesSelect.addEventListener("change", () => this._selectSpecies(this.speciesSelect.value));
+    pick.append(this.speciesSelect);
+    this.speciesView.append(this.speciesSummary, this.speciesChart, pick);
+  }
+
+  _speciesCounts() {
+    const st = this._labelStats;
+    if (!st) return null;
+    const photos = st.photos_per_species || st.per_species || {};
+    const birds = st.per_species || {};
+    return Object.entries(photos)
+      .map(([id, n]) => ({ id, photos: n, birds: birds[id] || n }))
+      .sort((a, b) => b.photos - a.photos || this._speciesName(a.id).localeCompare(this._speciesName(b.id)));
+  }
+
+  _renderSpeciesView() {
+    if (!this.speciesView || this._filter !== "species") return;
+    const rows = this._speciesCounts();
+    this.speciesChart.textContent = "";
+    this.speciesSelect.textContent = "";
+    if (rows === null) {
+      this.speciesSummary.textContent = "Loading…";
+      return;
+    }
+    const total = this._labelStats.labeled_captures || 0;
+    this.speciesSummary.textContent = rows.length
+      ? `${rows.length} species · ${plural(total, "labelled photo")}`
+      : "No labelled birds yet. Use “Label birds” to name the species on photos.";
+    const max = rows.reduce((m, r) => Math.max(m, r.photos), 0) || 1;
+    for (const r of rows) {
+      const sp = this._speciesById.get(r.id);
+      const item = button("", () => this._selectSpecies(r.id), "gallery-sp-row");
+      item.setAttribute("role", "listitem");
+      item.setAttribute("aria-pressed", String(r.id === this._speciesSel));
+      item.classList.toggle("active", r.id === this._speciesSel);
+      item.title = `${this._speciesDisplay(r.id)} — ${plural(r.photos, "photo")}`
+        + (r.birds !== r.photos ? ` · ${plural(r.birds, "bird")}` : "");
+      const name = el("span", "gallery-sp-name", sp ? sp.name : r.id);
+      if (sp && sp.latin) name.append(el("span", "gallery-latin muted", ` · ${sp.latin}`));
+      const track = el("span", "gallery-sp-track");
+      const bar = el("span", "gallery-sp-bar");
+      bar.style.width = `${(r.photos / max) * 100}%`;
+      track.append(bar);
+      item.append(name, track, el("span", "gallery-sp-count", String(r.photos)));
+      this.speciesChart.append(item);
+    }
+    const none = el("option", "", rows.length ? "Choose a species…" : "No species yet");
+    none.value = "";
+    this.speciesSelect.append(none);
+    const ids = new Set(rows.map((r) => r.id));
+    if (this._speciesSel && !ids.has(this._speciesSel)) {
+      rows.push({ id: this._speciesSel, photos: 0 }); // labels removed meanwhile: keep it selectable
+    }
+    for (const r of rows) {
+      const o = el("option", "", `${this._speciesName(r.id)} (${r.photos})`);
+      o.value = r.id;
+      this.speciesSelect.append(o);
+    }
+    this.speciesSelect.value = this._speciesSel;
+    this.speciesSelect.disabled = rows.length === 0;
+  }
+
+  _selectSpecies(id) {
+    if (id === this._speciesSel) return;
+    this._speciesSel = id;
+    this._closeViewer();
+    this._syncFilter();
+    this._renderSpeciesView();
+    this._reload();
   }
 
   _buildViewer() {
@@ -350,11 +440,20 @@ export class Gallery {
       tab.setAttribute("aria-pressed", String(key === this._filter));
     }
     const names = { birds: "Birds", animals: "Animals", unlabeled: "Unlabeled" };
-    this.title.textContent = names[this._filter] === "Birds" ? "Birds" : "Captures";
+    const titles = { birds: "Birds", species: "Species" };
+    this.title.textContent = titles[this._filter] || "Captures";
     this.root.setAttribute("aria-label", this.title.textContent);
-    this.empty.textContent = this._filter === "unlabeled"
-      ? "No birds to label"
-      : names[this._filter] ? `No ${names[this._filter].toLowerCase()} yet` : "No captures yet";
+    if (this._filter === "species") {
+      this.empty.textContent = this._speciesSel
+        ? `No photos of ${this._speciesName(this._speciesSel)}`
+        : "Choose a species to see its photos";
+    } else {
+      this.empty.textContent = this._filter === "unlabeled"
+        ? "No birds to label"
+        : names[this._filter] ? `No ${names[this._filter].toLowerCase()} yet` : "No captures yet";
+    }
+    this.speciesView.hidden = this._filter !== "species";
+    this._renderSpeciesView();
   }
 
   // ---- species and labels ----
@@ -369,6 +468,7 @@ export class Gallery {
       this._speciesById = new Map(this._species.map((sp) => [sp.id, sp]));
       if (this._viewing >= 0) this._renderPanel();
       this._refreshTiles();
+      this._syncFilter();
     } catch (err) {
       this._showError(`Could not load species list: ${err && err.message ? err.message : err}`);
     }
@@ -381,6 +481,7 @@ export class Gallery {
       this._labelStats = await resp.json();
       this._paintStats();
       this._paintProgress();
+      this._renderSpeciesView();
     } catch (err) {
       // the stats line simply stays without the label part
     }
@@ -405,6 +506,7 @@ export class Gallery {
 
   async _fetch(before) {
     let url = `${API_URL}?limit=${PAGE}&filter=${encodeURIComponent(this._filter)}`;
+    if (this._filter === "species") url += `&species=${encodeURIComponent(this._speciesSel)}`;
     if (before !== undefined) url += `&before=${before}`;
     const resp = await fetch(url);
     if (resp.status === 503) throw new Error("Captures are disabled in the configuration");
@@ -469,6 +571,11 @@ export class Gallery {
 
   async _loadMore() {
     if (this._loading || this._done) return;
+    if (this._filter === "species" && !this._speciesSel) {
+      this._done = true; // nothing to show until a species is chosen
+      this.empty.hidden = !this.msg.hidden;
+      return;
+    }
     this._loading = true;
     this.moreBtn.disabled = true;
     const seq = this._reloadSeq;
@@ -498,8 +605,9 @@ export class Gallery {
     const top = best(item.detections);
     const labels = item.labels || [];
     if (labels.length) {
+      const chosen = this._filter === "species" && labels.find((l) => l.species === this._speciesSel);
       const match = top && labels.find((l) => sameBox(l.box, top.box));
-      const lab = match || labels[0];
+      const lab = chosen || match || labels[0];
       return { box: lab.box, cls: "det-bird", tag: this._speciesName(lab.species) };
     }
     if (!top) return null;

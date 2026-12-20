@@ -262,6 +262,49 @@ def test_species_labelling(browser, app_url):
         context.close()
 
 
+def test_species_tab(browser, app_url):
+    context, page, errors = _open(browser, app_url, viewport={"width": 1400, "height": 900})
+    try:
+        page.wait_for_selector('#conn[data-state="open"]', timeout=10_000)
+        page.wait_for_timeout(3000)  # fake camera motion -> captures -> fake "bird" tags
+        birds = page.request.get(f"{app_url}/api/captures?filter=birds").json()["captures"]
+        assert birds, "no bird captures yet"
+        for capture in birds[:2]:
+            box = next(d["box"] for d in capture["detections"] if d["label"] == "bird")
+            resp = page.request.put(
+                f"{app_url}/api/captures/{capture['id']}/labels",
+                data={"labels": [{"box": box, "species": "sitta_europaea"}]},
+            )
+            assert resp.ok
+        expected = page.request.get(f"{app_url}/api/labels").json()["photos_per_species"]
+
+        page.get_by_role("button", name="Captures").click()
+        page.wait_for_selector(".gallery", state="visible", timeout=5_000)
+        page.locator(".gallery-tabs").get_by_role("button", name="Species").click()
+        row = page.locator(".gallery-sp-row", has_text="Kowalik")
+        row.wait_for(state="visible", timeout=5_000)
+        assert row.locator(".gallery-sp-count").inner_text() == str(expected["sitta_europaea"])
+        assert page.locator(".gallery-sp-row").count() == len(expected)
+        assert "Choose a species" in page.locator(".gallery-empty").inner_text()
+
+        page.locator(".gallery-sp-select").select_option("sitta_europaea")
+        page.wait_for_selector(".gallery-cell", timeout=5_000)
+        assert page.locator(".gallery-cell").count() == expected["sitta_europaea"]
+        tags = page.locator(".gallery-cell .gallery-tag").all_inner_texts()
+        assert tags and all(t == "Kowalik" for t in tags)
+        assert page.locator(".gallery-sp-row.active").inner_text().startswith("Kowalik")
+        _shot(page, "species-tab")
+
+        page.locator(".gallery-cell").first.click()
+        page.wait_for_selector(".gallery-photo", timeout=5_000)
+        page.keyboard.press("Escape")
+        page.locator(".gallery-sp-select").select_option("")
+        page.wait_for_selector(".gallery-cell", state="detached", timeout=5_000)
+        assert errors == []
+    finally:
+        context.close()
+
+
 def test_labelling_several_birds_one_by_one(browser, app_url):
     context, page, errors = _open(browser, app_url, viewport={"width": 1400, "height": 900})
 

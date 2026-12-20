@@ -815,6 +815,11 @@ Własny klasyfikator gatunków potrzebuje zdjęć ptaków z tego karmnika z podp
   jemiołuszka), nazwy **polskie i łacińskie**, oraz „Inny ptak”, „To nie ptak”. Identyfikatory to
   nazwy łacińskie (`parus_major`); etykiety z pierwszej, angielskiej listy migrują same (schemat 3).
   Wybór zapisuje się od razu.
+- **Zakładka Species** w galerii: lista oznaczonych gatunków z liczbą zdjęć i paskiem
+  (wykres słupkowy poziomy, od najczęstszego), pod nią wybór gatunku (lista rozwijana albo
+  kliknięcie wiersza) i siatka wszystkich jego zdjęć. API: `photos_per_species` w
+  `GET /api/labels` (zdjęcia, nie ptaki: zdjęcie z dwiema bogatkami liczy się raz) oraz
+  `GET /api/captures?species=<id>` (nieznany gatunek → 422).
 - **Dane:** tabela `labels` w `captures.db` (wersja schematu 2, migracja w miejscu): gatunek,
   ramka, autor (login Tailscale), czas. Retencja kasuje zdjęcia oznaczone dopiero na samym końcu.
 - **Eksport:** przycisk **Export** / `GET /api/dataset.zip`: wycinki ptaków (ramka + 15%) w

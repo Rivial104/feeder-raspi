@@ -416,12 +416,17 @@ class CaptureStore:
                 raise
 
     def label_summary(self) -> dict[str, Any]:
-        """Labelled photos, label count per species and bird photos still without labels."""
+        """Labelled photos, label count per species, photos per species and bird photos still
+        without labels (per-species dicts are ordered by count, most first)."""
         with self._lock:
             db = self._conn()
             labeled = db.execute("SELECT COUNT(DISTINCT capture_id) FROM labels").fetchone()[0]
             per = db.execute(
                 "SELECT species, COUNT(*) AS n FROM labels"
+                " GROUP BY species ORDER BY n DESC, species"
+            ).fetchall()
+            photos = db.execute(
+                "SELECT species, COUNT(DISTINCT capture_id) AS n FROM labels"
                 " GROUP BY species ORDER BY n DESC, species"
             ).fetchall()
             unlabeled = db.execute(
@@ -430,6 +435,7 @@ class CaptureStore:
         return {
             "labeled_captures": labeled,
             "per_species": {sp: n for sp, n in per},
+            "photos_per_species": {sp: n for sp, n in photos},
             "unlabeled_birds": unlabeled,
         }
 
@@ -505,12 +511,14 @@ class CaptureStore:
         label: str | None = None,
         labels: Iterable[str] | None = None,
         unlabeled: bool = False,
+        species: str | None = None,
     ) -> list[Capture]:
         """Newest captures first; pass before_id to page backwards.
 
         label/labels restrict to captures with a detection of that label (any of them);
         an empty labels collection means no label filter. unlabeled keeps only captures with a
-        "bird" detection and no species labels.
+        "bird" detection and no species labels. species keeps only captures with a species
+        label of that id.
         """
         wanted = ([label] if label is not None else []) + list(labels or [])
         where: list[str] = []
@@ -524,6 +532,9 @@ class CaptureStore:
             args.extend(wanted)
         if unlabeled:
             where.append(_UNLABELED_BIRD)
+        if species is not None:
+            where.append("id IN (SELECT capture_id FROM labels WHERE species = ?)")
+            args.append(species)
         sql = f"SELECT {_COLUMNS} FROM captures"
         if where:
             sql += " WHERE " + " AND ".join(where)
