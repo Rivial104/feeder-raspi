@@ -7,6 +7,7 @@ const INFO_KEY = "feeder.terminal.showInfo";
 const HISTORY_MAX = 200;
 const SCROLLBACK_MAX = 1000;
 const PROMPT = "feeder>";
+const CONFIRM_PROMPT = "[y/N]>";
 
 function lsGet(key) {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -52,6 +53,7 @@ export class Terminal {
     this.execute = execute;
     this.completions = [];
     this.history = loadHistory();
+    this.confirming = false; // the last output asked a y/N question
     this.histIndex = this.history.length; // == length means "the draft"
     this.draft = "";
     this.tabPending = null;
@@ -269,17 +271,29 @@ export class Terminal {
     }
   }
 
+  _setConfirming(on) {
+    this.confirming = on;
+    this.prompt.textContent = on ? CONFIRM_PROMPT : PROMPT;
+    this.root.classList.toggle("confirming", on);
+  }
+
   async _submit(raw) {
     const line = raw.trim();
     this.histIndex = this.history.length;
     this.draft = "";
     this.tabPending = null;
 
+    // Answering a y/N question: an empty line means "no" and is sent too; answers stay out
+    // of the history so that ArrowUp never brings back a stray "y".
+    const answering = this.confirming;
+    this._setConfirming(false);
+
     const echo = el("div", "term-line echo");
-    echo.append(el("span", "echo-prompt", PROMPT), document.createTextNode(` ${raw}`));
+    const shown = answering ? CONFIRM_PROMPT : PROMPT;
+    echo.append(el("span", "echo-prompt", shown), document.createTextNode(` ${raw}`));
     this._append(echo);
-    if (!line) return;
-    this._remember(line);
+    if (!line && !answering) return;
+    if (!answering) this._remember(line);
     // After adding the line: ArrowUp must start from the line just run, not the one before it.
     this.histIndex = this.history.length;
 
@@ -290,6 +304,7 @@ export class Terminal {
       if (result && result.clear) this.clear();
       const lines = (result && result.lines) || [];
       for (const l of lines) this._append(this._outputNode(l));
+      if (result && result.confirm) this._setConfirming(true);
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
       this._append(this._lineNode(msg, "lvl-error"));

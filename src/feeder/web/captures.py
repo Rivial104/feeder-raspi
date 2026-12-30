@@ -67,6 +67,8 @@ async def list_captures(
         items = captures.store.recent(limit, before)
     elif filter == "unlabeled":
         items = captures.store.recent(limit, before, unlabeled=True)
+    elif filter == "best":
+        items = captures.store.recent(limit, before, favorite=True)
     elif filter == "animals":
         items = captures.store.recent(limit, before, labels=sorted(ANIMAL_LABELS))
     else:
@@ -105,6 +107,21 @@ class LabelIn(BaseModel):
 
 class LabelsIn(BaseModel):
     labels: list[LabelIn] = Field(max_length=100)
+
+
+class FavoriteIn(BaseModel):
+    favorite: bool
+
+
+@router.put("/api/captures/{capture_id}/favorite")
+async def put_favorite(request: Request, capture_id: int, body: FavoriteIn) -> dict[str, Any]:
+    store = _service(request).store
+    if not store.set_favorite(capture_id, body.favorite):
+        raise HTTPException(404, "no such capture")
+    capture = store.get(capture_id)
+    if capture is None:  # deleted by retention in between
+        raise HTTPException(404, "no such capture")
+    return capture.to_dict()
 
 
 @router.get("/api/species")

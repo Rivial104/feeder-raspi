@@ -4,6 +4,10 @@ Captures are tagged in a background thread, newest first: every photo the Captur
 saves is submitted at once, and untagged ones from before (e.g. taken before the model was
 installed) are picked up at start. The detector is loaded in that thread, so a slow or
 missing model never delays the rest of the application.
+
+With ``keep_only_animals`` a photo in which the detector finds no animal (bird, cat, ...) is
+deleted right after tagging: motion alone (leaves in the wind, rain, shadows) is not worth a
+photo. Until the detector is ready nothing is deleted; labelled and favourite photos are kept.
 """
 
 from __future__ import annotations
@@ -52,11 +56,13 @@ class TaggingService(Service):
         *,
         events: EventLog | None = None,
         backlog: int = 200,
+        keep_only_animals: bool = False,
     ) -> None:
         self._store = store
         self._factory = detector_factory
         self._events = events
         self._backlog = backlog
+        self.keep_only_animals = keep_only_animals
         self._queue: queue.Queue[int | None] = queue.Queue(QUEUE_SIZE)
         self._thread: threading.Thread | None = None
         self._announced: deque[int] = deque(maxlen=200)  # event ids already logged
@@ -66,6 +72,7 @@ class TaggingService(Service):
         self.error: str | None = None
         self.tagged = 0
         self.failures = 0
+        self.discarded = 0
         self.avg_ms = 0.0
 
     # ---- Service ---------------------------------------------------------------------------
@@ -152,6 +159,12 @@ class TaggingService(Service):
         self.avg_ms = took if self.tagged == 0 else 0.9 * self.avg_ms + 0.1 * took
         self.tagged += 1
         animals = [d for d in detections if d.label in ANIMAL_LABELS]
+        precious = bool(capture.labels) or capture.favorite
+        if not animals and self.keep_only_animals and not precious:
+            if self._store.delete(capture_id):
+                self.discarded += 1
+                log.debug("capture %d discarded: no animal", capture_id)
+            return
         if animals and capture.event_id not in self._announced:
             self._announced.append(capture.event_id)
             best = max(animals, key=lambda d: d.score)
@@ -181,6 +194,8 @@ class TaggingService(Service):
             "error": self.error,
             "tagged": self.tagged,
             "failures": self.failures,
+            "keep_only_animals": self.keep_only_animals,
+            "discarded": self.discarded,
             "queue": self._queue.qsize(),
             "avg_ms": round(self.avg_ms, 1),
         }

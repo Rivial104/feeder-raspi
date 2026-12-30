@@ -453,3 +453,28 @@ def test_dataset_zip(pclient, photo_service):
     assert rows[1].startswith("garrulus_glandarius/1-1.jpg,garrulus_glandarius,1,")
     assert rows[1].endswith(",alice@example.com")
     assert ",0.2500,0.2500,0.5000,0.5000," in rows[2]
+
+
+def test_favorite_toggle_and_best_filter(client):
+    assert client.get("/api/captures?filter=best").json()["captures"] == []
+    r = client.put("/api/captures/2/favorite", json={"favorite": True})
+    assert r.status_code == 200 and r.json()["favorite"] is True and r.json()["id"] == 2
+    client.put("/api/captures/4/favorite", json={"favorite": True})
+    best = client.get("/api/captures?filter=best").json()
+    assert [c["id"] for c in best["captures"]] == [4, 2]
+    assert best["stats"]["favorites"] == 2
+    all_items = client.get("/api/captures").json()["captures"]
+    favs = {c["id"]: c["favorite"] for c in all_items}
+    assert favs == {5: False, 4: True, 3: False, 2: True, 1: False}
+    off = client.put("/api/captures/2/favorite", json={"favorite": False}).json()
+    assert off["favorite"] is False
+    assert [c["id"] for c in client.get("/api/captures?filter=best").json()["captures"]] == [4]
+
+
+@pytest.mark.parametrize("body", [{}, {"favorite": "maybe"}, {"favorite": [1]}])
+def test_favorite_validates_body(client, body):
+    assert client.put("/api/captures/1/favorite", json=body).status_code == 422
+
+
+def test_favorite_unknown_capture(client):
+    assert client.put("/api/captures/999/favorite", json={"favorite": True}).status_code == 404

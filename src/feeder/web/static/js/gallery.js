@@ -42,6 +42,7 @@ const FILTERS = [
   ["birds", "Birds"],
   ["unlabeled", "Unlabeled"],
   ["species", "Species"],
+  ["best", "★ Best"],
 ];
 
 const ANIMALS = new Set([
@@ -236,6 +237,8 @@ export class Gallery {
     this._rowEls = [];
     this._advanceTimer = 0;
     this._saveChain = Promise.resolve();
+    this._favChain = Promise.resolve();
+    this._wasDone = false; // viewer: every bird of the photo had a species when it was opened
     this._closePicker = null;
     this._recent = loadRecent();
     this._onKey = (e) => this._keydown(e);
@@ -407,6 +410,7 @@ export class Gallery {
     this.nextBtn = button("Next", () => this._step(1));
     this.caption = el("span", "gallery-caption");
     this.progress = el("span", "gallery-progress");
+    this.favMsg = el("span", "gallery-fav-msg lvl-error");
     this.skipBtn = button("Skip", () => this._advance());
     this.boxesBtn = button("Hide boxes", () => this._toggleBoxes());
     this.boxesBtn.title = "Show or hide the boxes (B, or tap the photo)";
@@ -416,7 +420,7 @@ export class Gallery {
     const back = button("Back", () => this._closeViewer());
     bar.append(
       back, this.prevBtn, this.nextBtn, this.skipBtn, this.zoomBtn, this.boxesBtn, this.caption, this.progress,
-      this.download,
+      this.favMsg, this.download,
     );
     this.stage = el("div", "gallery-stage");
     this.stage.addEventListener("click", (e) => {
@@ -440,13 +444,15 @@ export class Gallery {
       tab.setAttribute("aria-pressed", String(key === this._filter));
     }
     const names = { birds: "Birds", animals: "Animals", unlabeled: "Unlabeled" };
-    const titles = { birds: "Birds", species: "Species" };
+    const titles = { birds: "Birds", species: "Species", best: "Best" };
     this.title.textContent = titles[this._filter] || "Captures";
     this.root.setAttribute("aria-label", this.title.textContent);
     if (this._filter === "species") {
       this.empty.textContent = this._speciesSel
         ? `no photos of <${this._speciesName(this._speciesSel)}>`
         : "select a species to list its photos";
+    } else if (this._filter === "best") {
+      this.empty.textContent = "No favourites yet: open a photo and tap ☆ in its top left corner";
     } else {
       this.empty.textContent = this._filter === "unlabeled"
         ? "No birds to label"
@@ -544,6 +550,7 @@ export class Gallery {
     if (this._labelStats) {
       text += ` | ${this._labelStats.labeled_captures} labeled | ${this._labelStats.unlabeled_birds} to label`;
     }
+    if (s.favorites > 0) text += ` | ${s.favorites} best`;
     if (s.pending > 0) text += ` | tagging ${s.pending}`;
     this.stats.textContent = text;
   }
@@ -626,6 +633,11 @@ export class Gallery {
     cell.append(frame, el("span", "gallery-time", clock(item.time)));
     if (!item.analyzed) cell.append(el("span", "gallery-pending", "pending"));
     if ((item.labels || []).length) cell.append(el("span", "gallery-check", "labeled"));
+    if (item.favorite) {
+      const star = el("span", "gallery-fav-mark", "★");
+      star.title = "in Best";
+      cell.append(star);
+    }
   }
 
   _refreshTiles() {
@@ -738,13 +750,70 @@ export class Gallery {
     const row = this._zoomOn() ? this._rows[this._active] : null;
     const crop = row ? zoomCrop(row.box) : null;
     this.stage.textContent = "";
-    this.stage.append(photoFrame(item, item.url, "gallery-photo", marks, crop).frame);
+    const { frame } = photoFrame(item, item.url, "gallery-photo", marks, crop);
+    this.favBtn = el("button", "gallery-fav");
+    this.favBtn.type = "button";
+    this.favBtn.addEventListener("click", (e) => {
+      e.stopPropagation(); // not a tap on the photo (that toggles the boxes)
+      this._toggleFavorite();
+    });
+    frame.append(this.favBtn);
+    this._paintFavorite(item);
+    this.stage.append(frame);
     this.zoomBtn.hidden = this._rows.length === 0;
     this.zoomBtn.textContent = crop ? "Whole photo" : "Zoom";
     this.zoomBtn.setAttribute("aria-pressed", String(!!crop));
     this.boxesBtn.hidden = marks.length === 0;
     this.stage.classList.toggle("has-boxes", marks.length > 0);
     this._paintBoxes();
+  }
+
+  _paintFavorite(item) {
+    if (!this.favBtn) return;
+    const on = !!item.favorite;
+    this.favBtn.textContent = on ? "★" : "☆";
+    this.favBtn.classList.toggle("on", on);
+    this.favBtn.setAttribute("aria-pressed", String(on));
+    this.favBtn.title = on ? "Remove from Best (F)" : "Add to Best (F)";
+    this.favBtn.setAttribute("aria-label", this.favBtn.title);
+  }
+
+  // Star in the photo's top left corner: adds it to / removes it from the Best tab.
+  _toggleFavorite() {
+    const item = this._items[this._viewing];
+    if (!item) return;
+    const want = !item.favorite;
+    const was = !!item.favorite;
+    item.favorite = want; // at once; put back if saving fails
+    this._paintFavorite(item);
+    this.favMsg.textContent = "";
+    const cell = this._cells.get(item.id);
+    if (cell) this._fillCell(cell, item);
+    this._favChain = this._favChain.then(async () => {
+      try {
+        const resp = await fetch(`${API_URL}/${item.id}/favorite`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ favorite: want }),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const updated = await resp.json();
+        item.favorite = !!updated.favorite;
+        if (this._statsData && was !== item.favorite) {
+          const s = this._statsData.stats;
+          s.favorites = Math.max(0, (s.favorites || 0) + (item.favorite ? 1 : -1));
+          this._paintStats();
+        }
+      } catch (err) {
+        item.favorite = was;
+        if (this._items[this._viewing] === item) {
+          this.favMsg.textContent = `Best not saved: ${err && err.message ? err.message : err}`;
+        }
+      }
+      if (this._items[this._viewing] === item) this._paintFavorite(item);
+      const c = this._cells.get(item.id);
+      if (c) this._fillCell(c, item);
+    });
   }
 
   _zoomOn() {
@@ -1015,6 +1084,9 @@ export class Gallery {
     const item = this._items[this._viewing];
     if (!item) return;
     const rows = this._rows;
+    // Move on to the next photo to label once this one is done: always while labelling, and
+    // from any tab when the photo still had a bird to label (not when correcting a label).
+    const moveOn = this._labelMode || !this._wasDone;
     const labels = rows.filter((r) => r.species).map((r) => ({ box: r.box, species: r.species }));
     this._setStatus("saving", false);
     this._saveChain = this._saveChain.then(async () => {
@@ -1040,7 +1112,7 @@ export class Gallery {
         if (cell) this._fillCell(cell, item);
         if (this._rows === rows) this._setStatus("saved", false);
         this._refreshLabelStats();
-        if (this._labelMode && this._rows === rows && rowsDone(rows)) this._scheduleAdvance(rows);
+        if (moveOn && this._rows === rows && rowsDone(rows)) this._scheduleAdvance(rows);
       } catch (err) {
         if (this._rows === rows) {
           this._setStatus(`Not saved: ${err && err.message ? err.message : err}`, true);
@@ -1072,7 +1144,8 @@ export class Gallery {
     return rowsDone(buildRows(item));
   }
 
-  // Next photo (older) that still has a bird without a species; loads more pages as needed.
+  // Next photo (older) that still has a bird without a species; loads more pages as needed,
+  // then wraps to the newer photos above the current one (opened from the middle of a tab).
   async _advance() {
     clearTimeout(this._advanceTimer);
     const seq = this._reloadSeq;
@@ -1091,8 +1164,14 @@ export class Gallery {
       i += 1;
     }
     if (this._viewing < 0 || seq !== this._reloadSeq) return;
+    for (let j = 0; j < this._viewing; j++) {
+      if (!this._isDone(this._items[j])) {
+        this._view(j);
+        return;
+      }
+    }
     this._closeViewer();
-    this._showInfo("All birds are labelled");
+    this._showInfo(this._labelMode ? "All birds are labelled" : "All birds in this tab are labelled");
     this.empty.hidden = true;
   }
 
@@ -1102,7 +1181,9 @@ export class Gallery {
     clearTimeout(this._advanceTimer);
     this._viewing = index;
     this._rows = buildRows(item);
+    this._wasDone = rowsDone(this._rows);
     this._active = Math.max(0, this._rows.findIndex((r) => !r.species));
+    if (this.favMsg) this.favMsg.textContent = "";
     this._renderPhoto();
     this._renderPanel();
     this._showInfo("");
@@ -1132,6 +1213,7 @@ export class Gallery {
     if (this.viewer.hidden) return false;
     this.viewer.hidden = true;
     this.stage.textContent = "";
+    this.favBtn = null;
     this.panel.textContent = "";
     if (this._closePicker) this._closePicker();
     this._rows = [];
@@ -1162,6 +1244,8 @@ export class Gallery {
     } else if (this._viewing >= 0 && !e.ctrlKey && !e.metaKey && !e.altKey
       && e.target.tagName !== "SELECT" && e.key === "s") {
       this._advance();
+    } else if (this._viewing >= 0 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "f") {
+      this._toggleFavorite();
     } else if (this._viewing >= 0 && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === "b"
       && !this.boxesBtn.hidden) {
       this._toggleBoxes();

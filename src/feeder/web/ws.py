@@ -94,7 +94,9 @@ class ClientSession:
             if not isinstance(line, str) or len(line) > MAX_LINE:
                 await self._send({"type": "error", "message": "invalid console line"})
                 continue
-            output = await self._ctx.console.execute(line, actor=self._actor)
+            output = await self._ctx.console.execute(
+                line, actor=self._actor, session=f"ws-{id(self)}"
+            )
             await self._send({"type": "console", "id": message.get("id"), **output.to_dict()})
 
     async def _send(self, message: dict[str, Any]) -> None:

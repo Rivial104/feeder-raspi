@@ -207,3 +207,58 @@ async def test_analyze_before_ready_raises(tmp_path):
     tagger = TaggingService(store, FakeDetector)  # not started
     with pytest.raises(RuntimeError):
         tagger.analyze(1, 0.1)
+
+
+async def test_keep_only_animals_deletes_photos_without_animals(tmp_path):
+    store = CaptureStore(tmp_path, max_bytes=10**8)
+    store.open()
+    tagger = TaggingService(store, FakeDetector, backlog=0, keep_only_animals=True)
+    await tagger.start()
+    try:
+        bird = add(store, square_photo(), event_id=1)
+        empty = add(store, grey_photo(), event_id=2)
+        empty_file = store.file_path(empty)
+        tagger.submit(bird)
+        tagger.submit(empty)
+        await wait_for(lambda: tagger.tagged == 2)
+        assert store.get(bird.id).detected == ["bird"]
+        assert store.get(empty.id) is None
+        assert not empty_file.exists()
+        assert tagger.stats()["discarded"] == 1
+    finally:
+        await tagger.stop()
+        store.close()
+
+
+async def test_keep_only_animals_keeps_labelled_photo(tmp_path):
+    store = CaptureStore(tmp_path, max_bytes=10**8)
+    store.open()
+    empty = add(store, grey_photo())
+    store.set_labels(empty.id, [{"species": "parus_major", "box": [0.1, 0.1, 0.3, 0.3]}], None)
+    tagger = TaggingService(store, FakeDetector, backlog=0, keep_only_animals=True)
+    await tagger.start()
+    try:
+        tagger.submit(empty)
+        await wait_for(lambda: tagger.tagged == 1)
+        assert store.get(empty.id) is not None
+        assert tagger.discarded == 0
+    finally:
+        await tagger.stop()
+        store.close()
+
+
+async def test_keep_only_animals_keeps_favorite_photo(tmp_path):
+    store = CaptureStore(tmp_path, max_bytes=10**8)
+    store.open()
+    empty = add(store, grey_photo())
+    store.set_favorite(empty.id, True)
+    tagger = TaggingService(store, FakeDetector, backlog=0, keep_only_animals=True)
+    await tagger.start()
+    try:
+        tagger.submit(empty)
+        await wait_for(lambda: tagger.tagged == 1)
+        assert store.get(empty.id) is not None
+        assert tagger.discarded == 0
+    finally:
+        await tagger.stop()
+        store.close()

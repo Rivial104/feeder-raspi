@@ -38,6 +38,8 @@ enabled = true
 model = "models/yolo11n.onnx"  # względem storage.data_dir; eksport: tools/export_yolo.sh
 confidence = 0.25           # minimalna pewność wykrycia (niżej: więcej wykryć i pomyłek)
 threads = 2
+keep_only_animals = true    # kasuj zdjęcia, na których YOLO nie znalazł ptaka/zwierzęcia
+                            # (sam ruch: liście na wietrze, deszcz, cienie)
 
 [vision]                    # (później)
 enabled = false

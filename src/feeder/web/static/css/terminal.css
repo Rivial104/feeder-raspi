@@ -72,6 +72,7 @@
 }
 .terminal .term-prompt { color: var(--accent); font-size: 16px; }
 .terminal.busy .term-prompt { animation: term-pulse 1s ease-in-out infinite; }
+.terminal.confirming .term-prompt { color: var(--warn); }
 .terminal .term-input {
   flex: 1;
   min-width: 0;

@@ -74,7 +74,7 @@ class ReplService(Service):
                 print()
                 self._on_eof()
                 return
-            output = await self._console.execute(line, actor="repl")
+            output = await self._console.execute(line, actor="repl", session="repl")
             if output.clear and self._color:
                 print("\033[2J\033[H", end="")
             if output.lines:

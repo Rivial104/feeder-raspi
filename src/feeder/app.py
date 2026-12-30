@@ -127,7 +127,13 @@ class Application:
 
             return OnnxYoloDetector(model, confidence=d.confidence, threads=d.threads)
 
-        return TaggingService(store, make_detector, events=self.event_log, backlog=d.backlog)
+        return TaggingService(
+            store,
+            make_detector,
+            events=self.event_log,
+            backlog=d.backlog,
+            keep_only_animals=d.keep_only_animals,
+        )
 
     def _build_camera(self) -> tuple[Any, Any]:
         from feeder.camera.hub import FrameHub

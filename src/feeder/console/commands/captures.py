@@ -1,4 +1,4 @@
-"""`captures`: motion-triggered photos: status, recent photos, pause and resume."""
+"""`captures`: motion-triggered photos: status, recent photos, pause, resume and cleanup."""
 
 from __future__ import annotations
 
@@ -41,6 +41,13 @@ def _birds_count(args: Sequence[str]) -> int:
     return int(args[1])
 
 
+DEL_KINDS = {"untagged": "untagged", "untaged": "untagged", "nonbirds": "nonbirds"}
+DEL_WHAT = {
+    "untagged": "photos with no detection at all",
+    "nonbirds": "photos without a detected bird",
+}
+
+
 def _row(label: str, value: object) -> str:
     return f"{label:<20}{value}"
 
@@ -48,16 +55,49 @@ def _row(label: str, value: object) -> str:
 class CapturesCommand(ConsoleCommand):
     name = "captures"
     aliases = ("cap",)
-    summary = "motion photos: status, birds, pause, resume"
-    usage = "captures [pause|resume|birds [N]|detect ID [MIN]]"
+    summary = "motion photos: status, birds, pause, resume, del"
+    usage = "captures [pause|resume|birds [N]|detect ID [MIN]|del untagged|nonbirds]"
     help = (
         "Show the state of motion-triggered photos and the latest ones.\n"
         "`captures birds [N]` lists the newest photos with birds (default 5, max 50).\n"
         "`captures pause` stops taking photos, `captures resume` starts again.\n"
         "`captures detect ID [MIN]` re-runs the detector on photo ID and lists everything it sees\n"
-        "with confidence >= MIN (default 0.05), e.g. to see why a bird was not tagged."
+        "with confidence >= MIN (default 0.05), e.g. to see why a bird was not tagged.\n"
+        "`captures del untagged` deletes photos on which the detector found nothing at all,\n"
+        "`captures del nonbirds` those without a bird (also cats, people, false hits).\n"
+        "It says how many photos would go and deletes them only after you answer y.\n"
+        "Photos not analyzed yet and photos with species labels are always kept."
     )
-    subcommands = ("pause", "resume", "birds", "detect")
+    subcommands = ("pause", "resume", "birds", "detect", "del untagged", "del nonbirds")
+
+    async def _delete(self, args: Sequence[str], ctx: CommandContext) -> ConsoleOutput:
+        """Delete analyzed photos without detections / without birds, after a y/N question."""
+        kind = DEL_KINDS.get(args[0])
+        if kind is None:
+            raise UsageError("expected del untagged or del nonbirds")
+        out = ConsoleOutput()
+        service = ctx.captures
+        if service is None:
+            return out.info("captures are disabled")
+        store = service.store
+        what = DEL_WHAT[kind]
+        try:
+            count, size = await asyncio.to_thread(store.cleanup, kind, dry_run=True)
+        except (OSError, RuntimeError) as exc:
+            return out.error(f"cleanup failed: {exc}")
+        if not count:
+            return out.info(f"nothing to delete: no {what}")
+
+        async def delete() -> ConsoleOutput:
+            done = ConsoleOutput()
+            try:
+                deleted, freed = await asyncio.to_thread(store.cleanup, kind)
+            except (OSError, RuntimeError) as exc:
+                return done.error(f"cleanup failed: {exc}")
+            return done.ok(f"deleted {deleted} {what} ({_size(freed)})")
+
+        out.warn(f"{count} {what} ({_size(size)}) will be deleted from the disk for good")
+        return out.ask(f"delete {count} photos?", delete)
 
     async def _detect(self, args: Sequence[str], ctx: CommandContext) -> ConsoleOutput:
         """Re-run the detector on one stored photo with a low threshold: what does it see?"""
@@ -102,8 +142,13 @@ class CapturesCommand(ConsoleCommand):
             count = 0
         elif args[0] == "detect" and 2 <= len(args) <= 3:
             return await self._detect(args[1:], ctx)
+        elif args[0] == "del" and len(args) == 2:
+            return await self._delete(args[1:], ctx)
         else:
-            raise UsageError("expected nothing, pause, resume, birds [N] or detect ID [MIN]")
+            raise UsageError(
+                "expected nothing, pause, resume, birds [N], detect ID [MIN]"
+                " or del untagged|nonbirds"
+            )
         out = ConsoleOutput()
         service = ctx.captures
         if service is None:
@@ -167,7 +212,12 @@ class CapturesCommand(ConsoleCommand):
                 _row(
                     "detector",
                     f"ready, {det.get('tagged', 0)} tagged, {det.get('avg_ms', 0)} ms avg, "
-                    f"queue {det.get('queue', 0)}",
+                    f"queue {det.get('queue', 0)}"
+                    + (
+                        f", {det.get('discarded', 0)} without animals deleted"
+                        if det.get("keep_only_animals")
+                        else ""
+                    ),
                 )
             )
         labels: dict[str, int] = store.get("labels") or {}

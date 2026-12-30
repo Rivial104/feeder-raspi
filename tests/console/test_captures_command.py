@@ -229,3 +229,90 @@ async def test_captures_detect_threshold_and_errors(tmp_path):
     assert usage.lines[-1].text.startswith("usage: captures")
     nothing = await _run_detect(tmp_path, "captures detect 3", _StubTagger([]))
     assert "nothing at all" in nothing.text
+
+
+def _tag(store, capture_id, *labels):
+    store.set_detections(
+        capture_id, [{"label": lb, "score": 0.9, "box": (0.1, 0.1, 0.2, 0.2)} for lb in labels]
+    )
+
+
+@pytest.fixture
+def mixed(service):
+    """ids 1-7: 1 bird, 2 cat, 3 bench, 4 nothing, 5 nothing but labelled, 6 nothing,
+    7 not analyzed yet."""
+    store = service.store
+    _tag(store, 1, "bird", "bench")
+    _tag(store, 2, "cat")
+    _tag(store, 3, "bench")
+    _tag(store, 4)
+    _tag(store, 5)
+    store.set_labels(5, [{"box": [0.1, 0.1, 0.3, 0.3], "species": "parus_major"}], "me")
+    _tag(store, 6)
+    return service
+
+
+def _ids(service):
+    return sorted(c.id for c in service.store.recent(50))
+
+
+async def test_del_asks_and_n_keeps_everything(rig, mixed):
+    console = console_for(rig, mixed)
+    out = await console.execute("captures del nonbirds", "t")
+    assert "4 photos without a detected bird" in out.text
+    assert out.lines[-1].text == "delete 4 photos? [y/N]"
+    assert out.to_dict()["confirm"] is True
+    assert _ids(mixed) == [1, 2, 3, 4, 5, 6, 7]
+    answer = await console.execute("n", "t")
+    assert "cancelled" in answer.text
+    assert _ids(mixed) == [1, 2, 3, 4, 5, 6, 7]
+    late = await console.execute("y", "t")  # the question was answered already
+    assert "unknown command" in late.text
+    assert _ids(mixed) == [1, 2, 3, 4, 5, 6, 7]
+
+
+@pytest.mark.parametrize("answer", ["", "nie", "N", "status"])
+async def test_del_anything_but_yes_cancels(rig, mixed, answer):
+    console = console_for(rig, mixed)
+    await console.execute("captures del untagged", "t")
+    out = await console.execute(answer, "t")
+    assert "cancelled" in out.text
+    assert _ids(mixed) == [1, 2, 3, 4, 5, 6, 7]
+
+
+async def test_del_untagged_y_deletes_only_empty(rig, mixed):
+    files = [mixed.store.file_path(mixed.store.get(i)) for i in (4, 6)]
+    console = console_for(rig, mixed)
+    await console.execute("captures del untagged", "t")
+    out = await console.execute("y", "t")
+    assert out.text == "deleted 2 photos with no detection at all (0.0 MB)"
+    assert out.lines[-1].level is Level.OK
+    assert _ids(mixed) == [1, 2, 3, 5, 7]
+    assert not any(f.exists() for f in files)
+
+
+@pytest.mark.parametrize("answer", ["y", "yes", "T", "tak"])
+async def test_del_nonbirds_yes_keeps_birds_labelled_and_pending(rig, mixed, answer):
+    console = console_for(rig, mixed)
+    await console.execute("captures del nonbirds", "t")
+    out = await console.execute(answer, "t")
+    assert "deleted 4 photos without a detected bird" in out.text
+    assert _ids(mixed) == [1, 5, 7]
+    again = await console.execute("captures del nonbirds", "t")
+    assert "nothing to delete" in again.text
+    assert again.confirm is None
+
+
+async def test_del_accepts_untaged_spelling(rig, mixed):
+    out = await console_for(rig, mixed).execute("captures del untaged", "t")
+    assert "2 photos with no detection at all" in out.text
+
+
+@pytest.mark.parametrize(
+    "line", ["captures del", "captures del birds", "captures del untagged yes"]
+)
+async def test_del_bad_usage(rig, mixed, line):
+    out = await console_for(rig, mixed).execute(line, "t")
+    assert any(line.level is Level.ERROR for line in out.lines)
+    assert out.confirm is None
+    assert _ids(mixed) == [1, 2, 3, 4, 5, 6, 7]

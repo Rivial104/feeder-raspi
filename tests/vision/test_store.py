@@ -249,10 +249,10 @@ def test_migration_from_version_0(tmp_path: Path) -> None:
     s.open()
     caps = s.recent()
     assert [c.id for c in caps] == [2, 1]
-    assert all(not c.analyzed and c.detections == () for c in caps)
+    assert all(not c.analyzed and not c.favorite and c.detections == () for c in caps)
     assert caps[1].bbox == (0.1, 0.2, 0.3, 0.4) and caps[1].path == paths[0]
     assert s.file_path(caps[1]).read_bytes() == b"P" * 100
-    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 3
+    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 4
     assert s._conn().execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert [c.id for c in s.pending_analysis()] == [2, 1]
     s.set_detections(1, [Det("bird", 14, 0.9)])
@@ -260,7 +260,7 @@ def test_migration_from_version_0(tmp_path: Path) -> None:
 
     s2 = CaptureStore(root, 10_000_000)  # reopening is a no-op
     s2.open()
-    assert s2._conn().execute("PRAGMA user_version").fetchone()[0] == 3
+    assert s2._conn().execute("PRAGMA user_version").fetchone()[0] == 4
     assert s2.stats()["count"] == 2
     assert s2.get(1).detected == ["bird"]
     s2.close()
@@ -270,10 +270,10 @@ def test_fresh_schema_matches_migrated(tmp_path: Path) -> None:
     s = CaptureStore(tmp_path / "x", 1000)
     s.open()
     cols = {r[1] for r in s._conn().execute("PRAGMA table_info(captures)")}
-    assert "analyzed" in cols
+    assert {"analyzed", "favorite"} <= cols
     idx = {r[1] for r in s._conn().execute("PRAGMA index_list(detections)")}
     assert {"idx_detections_label", "idx_detections_capture"} <= idx
-    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 3
+    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 4
     s.close()
 
 
@@ -490,7 +490,7 @@ def test_migration_v1_to_v2_keeps_data(tmp_path: Path) -> None:
 
     s = CaptureStore(root, 10_000_000)
     s.open()
-    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 3
+    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 4
     got = s.get(cap.id)
     assert got is not None and got.detected == ["bird"] and got.labels == ()
     idx = {r[1] for r in s._conn().execute("PRAGMA index_list(labels)")}
@@ -638,6 +638,71 @@ def test_migration_v2_renames_legacy_species_ids(tmp_path: Path) -> None:
     s.close()
     s = CaptureStore(tmp_path, max_bytes=10**8)
     s.open()
-    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 3
+    assert s._conn().execute("PRAGMA user_version").fetchone()[0] == 4
     assert [lb.species for lb in s.get(cap.id).labels] == ["parus_major"]
+    s.close()
+
+
+def test_delete_removes_files_row_and_detections(store: CaptureStore, tmp_path: Path) -> None:
+    keep = _add(store, ts=NOW)
+    gone = _add(store, ts=NOW + 1)
+    store.set_detections(gone.id, [Det("bench", 1, 0.9)])
+    photo, thumb = store.file_path(gone), store.file_path(gone, thumb=True)
+    assert store.delete(gone.id) is True
+    assert store.get(gone.id) is None
+    assert not photo.exists() and not thumb.exists()
+    assert _det_count(store) == 0
+    assert store.get(keep.id) is not None and store.file_path(keep).exists()
+    assert store.delete(gone.id) is False
+
+
+def test_cleanup_kinds_and_batches(store: CaptureStore) -> None:
+    caps = [_add(store, ts=NOW + i) for i in range(6)]
+    store.set_detections(caps[0].id, [Det("bird", 1, 0.9)])
+    store.set_detections(caps[1].id, [Det("bench", 1, 0.9)])
+    for c in caps[2:5]:
+        store.set_detections(c.id, [])
+    # caps[5] not analyzed yet
+    assert store.cleanup("untagged", dry_run=True)[0] == 3
+    assert store.cleanup("nonbirds", dry_run=True)[0] == 4
+    assert store.get(caps[2].id) is not None  # dry run deleted nothing
+    count, size = store.cleanup("untagged", batch=2)
+    assert count == 3 and size == 3 * caps[2].bytes
+    assert store.cleanup("nonbirds")[0] == 1
+    assert sorted(c.id for c in store.recent(50)) == [caps[0].id, caps[5].id]
+    with pytest.raises(ValueError):
+        store.cleanup("everything")
+
+
+def test_favorite_flag_filter_and_stats(store: CaptureStore) -> None:
+    a, b, c = (_add(store, ts=NOW + i) for i in range(3))
+    assert store.set_favorite(b.id, True) is True
+    assert store.set_favorite(999, True) is False
+    assert store.get(b.id).favorite is True and store.get(a.id).favorite is False
+    assert store.get(b.id).to_dict()["favorite"] is True
+    assert [x.id for x in store.recent(favorite=True)] == [b.id]
+    assert store.stats()["favorites"] == 1
+    store.set_favorite(b.id, False)
+    assert store.recent(favorite=True) == [] and store.stats()["favorites"] == 0
+    assert [x.id for x in store.recent()] == [c.id, b.id, a.id]
+
+
+def test_cleanup_and_retention_keep_favorites(tmp_path: Path) -> None:
+    s = CaptureStore(tmp_path, max_bytes=10_000)
+    s.open()
+    caps = [_add(s, ts=NOW + i) for i in range(3)]
+    for cap in caps:
+        s.set_detections(cap.id, [])
+    s.set_favorite(caps[0].id, True)
+    assert s.cleanup("untagged")[0] == 2
+    assert [x.id for x in s.recent()] == [caps[0].id]
+    s.close()
+
+    s = CaptureStore(tmp_path / "r", max_bytes=250)  # room for two photos of 110 bytes
+    s.open()
+    old = _add(s, ts=NOW)
+    s.set_favorite(old.id, True)
+    _add(s, ts=NOW + 1)
+    newest = _add(s, ts=NOW + 2)
+    assert {x.id for x in s.recent()} == {old.id, newest.id}  # the oldest survives: favourite
     s.close()

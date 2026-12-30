@@ -373,3 +373,104 @@ def test_labelling_several_birds_one_by_one(browser, app_url):
         assert errors == []
     finally:
         context.close()
+
+
+def test_favorites_star_and_best_tab(browser, app_url):
+    context, page, errors = _open(browser, app_url, viewport={"width": 1400, "height": 900})
+    try:
+        page.wait_for_selector('#conn[data-state="open"]', timeout=10_000)
+        page.wait_for_timeout(3000)  # fake camera motion -> captures
+        page.get_by_role("button", name="Captures").click()
+        page.wait_for_selector(".gallery", state="visible", timeout=5_000)
+        page.locator(".gallery .gallery-cell").first.click()
+        star = page.locator(".gallery-photo .gallery-fav")
+        star.wait_for(state="visible", timeout=5_000)
+        assert star.inner_text() == "☆"
+        box = star.bounding_box()
+        photo = page.locator(".gallery-photo").bounding_box()
+        assert box["x"] - photo["x"] < 20 and box["y"] - photo["y"] < 20  # top left corner
+        capture = page.locator(".gallery-viewer-bar a.btn").get_attribute("download")
+        capture_id = int(capture.removeprefix("feeder-").removesuffix(".jpg"))
+
+        star.click()
+        page.wait_for_function(
+            "document.querySelector('.gallery-photo .gallery-fav').textContent === '★'"
+        )
+        # the star is not a tap on the photo: the boxes stay visible
+        assert "no-boxes" not in page.locator(".gallery-stage").get_attribute("class")
+        page.wait_for_function(
+            f"fetch('/api/captures?filter=best').then(r => r.json())"
+            f".then(d => d.captures.some(c => c.id === {capture_id}))",
+            timeout=5_000,
+        )
+        _shot(page, "favorite-on")
+        page.get_by_role("button", name="Back").click()
+        assert page.locator(".gallery .gallery-cell .gallery-fav-mark").count() >= 1
+
+        page.get_by_role("button", name="★ Best").click()
+        page.wait_for_function(
+            "document.querySelectorAll('.gallery .gallery-cell').length === 1", timeout=5_000
+        )
+        assert page.locator(".gallery-title").inner_text() == "Best"
+        page.locator(".gallery .gallery-cell").first.click()
+        star.wait_for(state="visible", timeout=5_000)
+        assert star.inner_text() == "★"
+        page.keyboard.press("f")  # F toggles it too
+        page.wait_for_function(
+            "document.querySelector('.gallery-photo .gallery-fav').textContent === '☆'"
+        )
+        page.wait_for_function(
+            "fetch('/api/captures?filter=best').then(r => r.json())"
+            ".then(d => d.captures.length === 0)",
+            timeout=5_000,
+        )
+        assert errors == []
+    finally:
+        context.close()
+
+
+def test_labelling_from_any_tab_moves_on(browser, app_url):
+    context, page, errors = _open(browser, app_url, viewport={"width": 1400, "height": 900})
+    try:
+        page.wait_for_selector('#conn[data-state="open"]', timeout=10_000)
+        page.wait_for_timeout(3000)  # fake camera motion -> captures -> fake "bird" tags
+        page.get_by_role("button", name="Captures").click()
+        page.wait_for_selector(".gallery", state="visible", timeout=5_000)
+        page.get_by_role("button", name="Birds", exact=True).click()
+        page.wait_for_timeout(500)
+        tiles = page.locator(".gallery .gallery-cell:not(:has(.gallery-check))")
+        tiles.first.wait_for(state="visible", timeout=5_000)
+        tiles.first.click()
+        picker = page.locator(".gallery .gallery-species").first
+        picker.wait_for(state="visible", timeout=5_000)
+        first = page.locator(".gallery-viewer-bar a.btn").get_attribute("download")
+        picker.fill("bogat")
+        page.locator(".gallery .gallery-option").first.wait_for(state="visible", timeout=5_000)
+        picker.press("Enter")
+        # not in "Label birds" mode, yet the viewer moves on to the next photo to label
+        page.wait_for_function(
+            f"document.querySelector('.gallery-viewer-bar a.btn').download !== '{first}'",
+            timeout=5_000,
+        )
+        assert page.locator(".gallery .gallery-species").first.input_value() == ""
+
+        # correcting a photo that was labelled already keeps it on screen
+        page.get_by_role("button", name="Back").click()
+        done = page.locator(
+            ".gallery .gallery-cell:has(img[alt]):has(.gallery-check)"
+        ).first
+        done.click()
+        picker.wait_for(state="visible", timeout=5_000)
+        again = page.locator(".gallery-viewer-bar a.btn").get_attribute("download")
+        picker.fill("zieba")
+        page.locator(".gallery .gallery-option").first.wait_for(state="visible", timeout=5_000)
+        picker.press("Enter")
+        page.wait_for_function(
+            "document.querySelector('.gallery .gallery-save').textContent.includes('saved')",
+            timeout=5_000,
+        )
+        page.wait_for_timeout(800)  # longer than the auto-advance delay
+        assert page.locator(".gallery-viewer-bar a.btn").get_attribute("download") == again
+        assert errors == []
+    finally:
+        context.close()

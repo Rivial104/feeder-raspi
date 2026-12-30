@@ -5,11 +5,13 @@ from __future__ import annotations
 import difflib
 import logging
 import shlex
-from collections.abc import Iterable
+import time
+from collections.abc import Awaitable, Callable, Iterable
 from typing import Any
 
 from feeder.console.base import (
     CommandContext,
+    Confirm,
     ConsoleCommand,
     ConsoleOutput,
     Level,
@@ -25,6 +27,10 @@ log = logging.getLogger(__name__)
 # Errors that mean "the user asked for something invalid": shown as a plain error line.
 USER_ERRORS = (ConfigError, CommandValidationError, GuardWindowError, ClockNotSynchronizedError)
 
+CONFIRM_TIMEOUT_S = 60.0
+YES = frozenset({"y", "yes", "t", "tak"})
+NO = frozenset({"", "n", "no", "nie"})
+
 
 class Console:
     def __init__(
@@ -35,6 +41,7 @@ class Console:
         camera: Any = None,  # CameraService | None
         preview: Any = None,  # MjpegPreview | None
         captures: Any = None,  # CaptureService | None
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.service = service
         self.camera = camera
@@ -42,6 +49,8 @@ class Console:
         self.captures = captures
         self._commands: dict[str, ConsoleCommand] = {}
         self._aliases: dict[str, str] = {}
+        self._clock = clock
+        self._pending: dict[str | None, tuple[float, Confirm]] = {}  # session -> question
         if commands is None:
             from feeder.console.commands import default_commands
 
@@ -69,8 +78,47 @@ class Console:
     def completions(self) -> list[str]:
         return sorted({c for command in self._commands.values() for c in command.completions()})
 
-    async def execute(self, line: str, actor: str | None = None) -> ConsoleOutput:
+    async def execute(
+        self, line: str, actor: str | None = None, session: str | None = None
+    ) -> ConsoleOutput:
+        """Run one line. ``session`` identifies the terminal (browser tab, REPL) so that a
+        "y" answers only the question asked in that terminal; None falls back to ``actor``."""
         line = line.strip()
+        key = session if session is not None else actor
+        now = self._clock()
+        self._pending = {k: v for k, v in self._pending.items() if v[0] > now - 600}
+        pending = self._pending.pop(key, None)
+        prefix = ConsoleOutput()
+        if pending is not None:
+            asked, action = pending
+            answer = line.lower()
+            if now - asked > CONFIRM_TIMEOUT_S:
+                prefix.warn("the question expired: nothing done, run the command again")
+                if answer in YES | NO:
+                    return prefix
+            elif answer in YES:
+                return await self._guarded(action, line)
+            elif answer in NO:
+                return prefix.info("cancelled: nothing done")
+            else:
+                prefix.info("cancelled: nothing done")
+        out = await self._run_line(line, actor)
+        if out.confirm is not None:
+            self._pending[key] = (now, out.confirm)
+        return prefix.extend(out) if prefix.lines else out
+
+    async def _guarded(
+        self, run: Callable[[], Awaitable[ConsoleOutput]], line: str
+    ) -> ConsoleOutput:
+        try:
+            return await run()
+        except USER_ERRORS as exc:
+            return ConsoleOutput().error(str(exc))
+        except Exception as exc:
+            log.exception("console command %r failed", line)
+            return ConsoleOutput().error(f"internal error: {exc}")
+
+    async def _run_line(self, line: str, actor: str | None) -> ConsoleOutput:
         if not line:
             return ConsoleOutput()
         try:

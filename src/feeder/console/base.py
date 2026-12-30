@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any
@@ -82,12 +82,23 @@ class Line:
         return data
 
 
+Confirm = Callable[[], Awaitable["ConsoleOutput"]]
+
+
 @dataclass
 class ConsoleOutput:
     """What a command prints. The browser colours lines by level."""
 
     lines: list[Line] = field(default_factory=list)
     clear: bool = False  # ask the terminal to clear the screen
+    # Set by ask(): the console runs it if the next line of the same session answers "y".
+    confirm: Confirm | None = field(default=None, repr=False, compare=False)
+
+    def ask(self, question: str, action: Confirm) -> ConsoleOutput:
+        """End with a yes/no question; ``action`` runs only after a "y" answer."""
+        self.confirm = action
+        self.lines.append(Line(Level.WARN, f"{question} [y/N]"))
+        return self
 
     def add(self, level: Level | str, text: str) -> ConsoleOutput:
         # Multi-line text becomes several lines with the same level.
@@ -119,6 +130,7 @@ class ConsoleOutput:
     def extend(self, other: ConsoleOutput) -> ConsoleOutput:
         self.lines.extend(other.lines)
         self.clear = self.clear or other.clear
+        self.confirm = other.confirm or self.confirm
         return self
 
     @property
@@ -126,7 +138,13 @@ class ConsoleOutput:
         return "\n".join(line.text for line in self.lines)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"lines": [line.to_dict() for line in self.lines], "clear": self.clear}
+        data: dict[str, Any] = {
+            "lines": [line.to_dict() for line in self.lines],
+            "clear": self.clear,
+        }
+        if self.confirm is not None:
+            data["confirm"] = True  # the next line answers the question
+        return data
 
 
 class UsageError(Exception):

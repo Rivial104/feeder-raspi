@@ -37,7 +37,7 @@ CREATE INDEX IF NOT EXISTS idx_captures_ts ON captures (ts);
 CREATE INDEX IF NOT EXISTS idx_captures_event ON captures (event_id);
 """
 
-_SCHEMA_VERSION = 3  # 3: species ids renamed to Latin (LEGACY_IDS)
+_SCHEMA_VERSION = 4  # 3: species ids renamed to Latin (LEGACY_IDS); 4: favorite
 
 _MIGRATION_1 = """
 CREATE TABLE IF NOT EXISTS detections (
@@ -77,7 +77,19 @@ _UNLABELED_BIRD = (
     " > (SELECT COUNT(*) FROM labels l WHERE l.capture_id = captures.id)"
 )
 
-_COLUMNS = "id, ts, event_id, path, thumb_path, score, bbox, width, height, bytes, analyzed"
+_CLEANUP = {
+    "untagged": "NOT EXISTS (SELECT 1 FROM detections d WHERE d.capture_id = captures.id)",
+    "nonbirds": "NOT EXISTS (SELECT 1 FROM detections d"
+    " WHERE d.capture_id = captures.id AND d.label = 'bird')",
+}
+
+_COLUMNS = (
+    "id, ts, event_id, path, thumb_path, score, bbox, width, height, bytes, analyzed, favorite"
+)
+# Kept by retention (until nothing else is left) and by cleanup.
+_PRECIOUS = (
+    "(favorite = 1 OR EXISTS (SELECT 1 FROM labels l WHERE l.capture_id = captures.id))"
+)
 
 
 def _iso(ts: float) -> str:
@@ -133,6 +145,7 @@ class Capture:
     height: int
     bytes: int
     analyzed: bool = False
+    favorite: bool = False
     detections: tuple[StoredDetection, ...] = field(default=())
     labels: tuple[StoredLabel, ...] = field(default=())
 
@@ -158,6 +171,7 @@ class Capture:
             "url": f"/captures/{self.id}.jpg",
             "thumb_url": f"/captures/{self.id}/thumb.jpg",
             "analyzed": self.analyzed,
+            "favorite": self.favorite,
             "detections": [d.to_dict() for d in self.detections],
             "labels": [lb.to_dict() for lb in self.labels],
         }
@@ -177,6 +191,7 @@ def _row_to_capture(row: tuple[Any, ...]) -> Capture:
         height=row[8],
         bytes=row[9],
         analyzed=bool(row[10]),
+        favorite=bool(row[11]),
     )
 
 
@@ -208,6 +223,10 @@ def _migrate(db: sqlite3.Connection) -> None:
                 "UPDATE labels SET species = ? WHERE species = ?",
                 [(new, old) for old, new in LEGACY_IDS.items()],
             )
+        if version < 4:
+            cols = {r[1] for r in db.execute("PRAGMA table_info(captures)")}
+            if "favorite" not in cols:
+                db.execute("ALTER TABLE captures ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0")
         db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
         db.commit()
     except BaseException:
@@ -512,13 +531,14 @@ class CaptureStore:
         labels: Iterable[str] | None = None,
         unlabeled: bool = False,
         species: str | None = None,
+        favorite: bool = False,
     ) -> list[Capture]:
         """Newest captures first; pass before_id to page backwards.
 
         label/labels restrict to captures with a detection of that label (any of them);
         an empty labels collection means no label filter. unlabeled keeps only captures with a
         "bird" detection and no species labels. species keeps only captures with a species
-        label of that id.
+        label of that id. favorite keeps only photos marked as favourite ("best").
         """
         wanted = ([label] if label is not None else []) + list(labels or [])
         where: list[str] = []
@@ -535,6 +555,8 @@ class CaptureStore:
         if species is not None:
             where.append("id IN (SELECT capture_id FROM labels WHERE species = ?)")
             args.append(species)
+        if favorite:
+            where.append("favorite = 1")
         sql = f"SELECT {_COLUMNS} FROM captures"
         if where:
             sql += " WHERE " + " AND ".join(where)
@@ -576,6 +598,7 @@ class CaptureStore:
             ).fetchone()
             today = db.execute("SELECT COUNT(*) FROM captures WHERE ts >= ?", (midnight,))
             today_count = today.fetchone()[0]
+            favorites = db.execute("SELECT COUNT(*) FROM captures WHERE favorite = 1").fetchone()[0]
             analyzed = db.execute("SELECT COUNT(*) FROM captures WHERE analyzed = 1").fetchone()[0]
             labels = self.label_counts()
         return {
@@ -588,6 +611,7 @@ class CaptureStore:
             "today": today_count,
             "analyzed": analyzed,
             "pending": count - analyzed,
+            "favorites": favorites,
             "labels": labels,
         }
 
@@ -600,13 +624,14 @@ class CaptureStore:
                 return 0
             victims: list[tuple[int, str, str]] = []
             chosen: set[int] = set()
-            # "Nothing seen" captures first, then oldest unlabelled, labelled ones as a last resort.
-            no_labels = "NOT EXISTS (SELECT 1 FROM labels l WHERE l.capture_id = captures.id)"
+            # "Nothing seen" captures first, then oldest ordinary ones; labelled and favourite
+            # ones only as a last resort.
+            ordinary = f"NOT {_PRECIOUS}"
             queries = (
                 "SELECT id, path, thumb_path, bytes FROM captures WHERE analyzed = 1"
                 " AND NOT EXISTS (SELECT 1 FROM detections d WHERE d.capture_id = captures.id)"
-                f" AND {no_labels} ORDER BY ts, id",
-                f"SELECT id, path, thumb_path, bytes FROM captures WHERE {no_labels}"
+                f" AND {ordinary} ORDER BY ts, id",
+                f"SELECT id, path, thumb_path, bytes FROM captures WHERE {ordinary}"
                 " ORDER BY ts, id",
                 "SELECT id, path, thumb_path, bytes FROM captures ORDER BY ts, id",
             )
@@ -619,23 +644,79 @@ class CaptureStore:
                     chosen.add(cid)
                     victims.append((cid, path, thumb_path))
                     total -= size
-            dirs: set[Path] = set()
-            for _, path, thumb_path in victims:
-                for rel in (path, thumb_path):
-                    if not rel:
-                        continue
-                    target = self._root / rel
-                    try:
-                        target.unlink()
-                    except FileNotFoundError:
-                        pass
-                    except OSError:
-                        log.warning("could not delete %s", target, exc_info=True)
-                    dirs.add(target.parent)
-            db.executemany("DELETE FROM captures WHERE id = ?", [(v[0],) for v in victims])
-            db.commit()
-            for d in dirs:
-                if d != self._root:
-                    with contextlib.suppress(OSError):
-                        d.rmdir()  # only succeeds when empty
+            self._remove(db, victims)
             return len(victims)
+
+    def set_favorite(self, capture_id: int, favorite: bool) -> bool:
+        """Mark or unmark a capture as favourite; False when there is no such id."""
+        with self._lock:
+            db = self._conn()
+            cur = db.execute(
+                "UPDATE captures SET favorite = ? WHERE id = ?", (int(bool(favorite)), capture_id)
+            )
+            db.commit()
+            return cur.rowcount > 0
+
+    def delete(self, capture_id: int) -> bool:
+        """Delete one capture (files and index row); False when there is no such id."""
+        with self._lock:
+            db = self._conn()
+            row = db.execute(
+                "SELECT id, path, thumb_path FROM captures WHERE id = ?", (capture_id,)
+            ).fetchone()
+            if row is None:
+                return False
+            self._remove(db, [row])
+            return True
+
+    def cleanup(self, kind: str, *, dry_run: bool = False, batch: int = 200) -> tuple[int, int]:
+        """Delete analyzed captures the detector found nothing interesting on.
+
+        kind "untagged": no detection at all; "nonbirds": no "bird" detection. Captures not
+        analyzed yet, captures with species labels and favourites are always kept. Returns
+        (count, bytes) deleted, or that would be deleted with dry_run. Works in batches so the
+        capture thread is not blocked for long."""
+        if kind not in _CLEANUP:
+            raise ValueError(f"unknown cleanup kind {kind!r}")
+        where = f"analyzed = 1 AND {_CLEANUP[kind]} AND NOT {_PRECIOUS}"
+        if dry_run:
+            sql = f"SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM captures WHERE {where}"
+            with self._lock:
+                count, size = self._conn().execute(sql).fetchone()
+            return int(count), int(size)
+        count = size = 0
+        while True:
+            with self._lock:
+                db = self._conn()
+                rows = db.execute(
+                    f"SELECT id, path, thumb_path, bytes FROM captures WHERE {where}"
+                    " ORDER BY id LIMIT ?",
+                    (max(1, batch),),
+                ).fetchall()
+                if not rows:
+                    return count, size
+                self._remove(db, [(r[0], r[1], r[2]) for r in rows])
+            count += len(rows)
+            size += sum(r[3] for r in rows)
+
+    def _remove(self, db: sqlite3.Connection, victims: list[tuple[int, str, str]]) -> None:
+        """Delete files and rows of (id, path, thumb_path); empty day directories go too."""
+        dirs: set[Path] = set()
+        for _, path, thumb_path in victims:
+            for rel in (path, thumb_path):
+                if not rel:
+                    continue
+                target = self._root / rel
+                try:
+                    target.unlink()
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    log.warning("could not delete %s", target, exc_info=True)
+                dirs.add(target.parent)
+        db.executemany("DELETE FROM captures WHERE id = ?", [(v[0],) for v in victims])
+        db.commit()
+        for d in dirs:
+            if d != self._root:
+                with contextlib.suppress(OSError):
+                    d.rmdir()  # only succeeds when empty

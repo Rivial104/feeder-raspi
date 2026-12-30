@@ -49,7 +49,8 @@ export class FeederSocket extends EventTarget {
     return this.state === "open";
   }
 
-  // Run a console line; resolves with {lines: [{level, text}], clear}.
+  // Run a console line; resolves with {lines: [{level, text}], clear, confirm}.
+  // confirm: the output ends with a y/N question that the next line answers.
   execute(line) {
     if (!this.connected) {
       return Promise.reject(new Error("not connected to the feeder"));
@@ -87,7 +88,11 @@ export class FeederSocket extends EventTarget {
         if (!entry) return;
         this.pending.delete(msg.id);
         clearTimeout(entry.timer);
-        entry.resolve({ lines: msg.lines || [], clear: Boolean(msg.clear) });
+        entry.resolve({
+          lines: msg.lines || [],
+          clear: Boolean(msg.clear),
+          confirm: Boolean(msg.confirm),
+        });
         break;
       }
       case "error":

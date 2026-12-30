@@ -79,6 +79,7 @@ class DetectorSettings:
     backlog: int = (
         200  # untagged captures (e.g. from before the model was installed) to tag at start
     )
+    keep_only_animals: bool = True  # delete photos in which no bird/cat/... was detected
 
 
 @dataclass(frozen=True)
